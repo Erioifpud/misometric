@@ -8,6 +8,7 @@ import type { Scene } from '../domain'
 import { Landscape } from './landscape'
 import { defaults, shift } from './view'
 import { Frame } from './frame'
+import type { Raster } from './sampling'
 import { Tile } from './tile'
 
 it('ZIP 内的悬空蓝图：切除上层后露出下层，四个方向旋转不改变中心和空气间隙', async () => {
@@ -33,7 +34,7 @@ it('ZIP 内的悬空蓝图：切除上层后露出下层，四个方向旋转不
   const { center } = await scene.prepare()
   const view = { ...defaults, ...center, width: 80, height: 160, unit: 12 }
   async function render() {
-    let result!: Frame
+    let result!: Raster
     await scene.render(
       view,
       false,

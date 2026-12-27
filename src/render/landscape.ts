@@ -1,5 +1,7 @@
 import type { ChunkRef, Scene } from '../domain'
 import { Frame } from './frame'
+import { type Raster, resolution, resolveSamples } from './sampling'
+import { postProcess } from './post'
 import { Composition } from './compose'
 import { Tile, type Tiles } from './tile'
 import { cos, distance, sin, type Info, type View } from './view'
@@ -144,44 +146,49 @@ export class Landscape {
     coarse: boolean,
     ratio: number,
     cancelled: () => boolean,
-    emit: (frame: Frame, done: number, total: number, final: boolean) => void,
+    emit: (frame: Raster, done: number, total: number, final: boolean) => void,
   ) {
     const { x, z, turn, width, height, unit, cut } = view
     const a = cos[turn] - sin[turn],
       b = cos[turn] + sin[turn]
     const { bottom, top } = this.info
-    const refs = this.scene.chunks.filter((ref) => {
+    const refs: ChunkRef[] = []
+    const index = new Map<string, ChunkRef>()
+    const limit = height / (2 * unit) + 9
+    for (const ref of this.scene.chunks) {
       const dx = ref.x * 16 + 7.5 - x,
         dz = ref.z * 16 + 7.5 - z
-      if (Math.abs(b * dx - a * dz) > width / (2 * unit) + 17) return false
+      const lateral = Math.abs(b * dx - a * dz) - width / (2 * unit) - 17
       const cy = (a * dx + b * dz) / 2 + view.y
-      const limit = height / (2 * unit) + 9
-      return cy - bottom >= -limit && cy - Math.min(cut, top) <= limit
-    })
+      const vertical = Math.max(bottom - cy, cy - Math.min(cut, top)) - limit
+      // Retain one full ring outside the frustum for rays and connections.
+      if (lateral > 32 || vertical > 16) continue
+      index.set(`${ref.x},${ref.z}`, ref)
+      if (lateral <= 0 && vertical <= 0) refs.push(ref)
+    }
     refs.sort((p, q) => distance(p, x, z) - distance(q, x, z))
-    // At normal zoom a pixel-art texel is one screen pixel. Supersample the
-    // overview instead; single-sample subpixel rails and wires would flicker.
-    const frameRatio = coarse
-      ? 0.65
-      : view.pixel && unit >= 4
-        ? 1
-        : Math.min(Math.max(1.8, ratio), Math.sqrt(4500000 / (width * height)))
-    const frame = new Frame(view, coarse, frameRatio)
-    const index = new Map<string, ChunkRef>()
+    const target = resolution(view, ratio, coarse)
+    const { width: outW, height: outH, grid, factor } = target
+    const quick = !coarse && view.graphics.quick
+    const previewSize = resolution(view, ratio, true)
     const pages = new Map<string, ChunkRef[]>()
     // The central page comes first. One chunk of overlap supplies occluders
     // and shadows without retaining an entire save while fitting to the window.
     for (const ref of refs) {
-      index.set(`${ref.x},${ref.z}`, ref)
       const page = `${Math.round((ref.x - x / 16) / 12)},${Math.round((ref.z - z / 16) / 12)}`
       const list = pages.get(page)
       if (list) list.push(ref)
       else pages.set(page, [ref])
     }
+    // Resolve one horizontal strip at a time. Even 9 samples on a 4K window
+    // must not allocate a full 75 MP colour/depth pair. The camera centre is
+    // shared across strips, so fractional zoom never introduces a seam.
+    const strip = grid === 1 ? outH : Math.max(1, Math.floor(5_000_000 / (outW * grid * grid)))
+    const output = grid === 1 ? undefined : new Uint32Array(outW * outH)
     let start = performance.now(),
       next = start + 100,
-      done = 0
-    for (const page of pages.values()) {
+      first = true
+    const batches = Array.from(pages.values(), (page) => {
       const required = new Set(page)
       for (const ref of page) {
         for (let dz = -1; dz <= 1; dz++)
@@ -190,52 +197,89 @@ export class Landscape {
             if (neighbor) required.add(neighbor)
           }
       }
-      const visible: Tiles = new Map()
-      const load = [...required]
-      for (let i = 0; i < load.length; i += 8) {
-        if (cancelled()) return
-        const tiles = await Promise.all(load.slice(i, i + 8).map((ref) => this.read(ref, cut)))
-        if (cancelled()) return
-        for (const tile of tiles) {
-          if (!tile || tile.low > cut) continue
-          const cy = (a * (tile.x + 7.5 - x) + b * (tile.z + 7.5 - z)) / 2 + view.y
-          if (
-            cy - Math.min(cut, tile.high) > height / (2 * unit) + 9 ||
-            cy - tile.low < -height / (2 * unit) - 9
-          )
-            continue
-          visible.set(`${tile.x / 16},${tile.z / 16}`, tile)
+      // The first pass learns the real projected bounds. Subsequent strips
+      // skip pages wholly outside them, including pages evicted by the LRU.
+      return { page, load: [...required], top: Infinity, bottom: -Infinity }
+    })
+    for (let row = 0; row < outH; row += strip) {
+      const rows = Math.min(strip, outH - row)
+      const frame = new Frame(view, coarse, factor * grid, outW * grid, rows * grid, (outH / 2 - row) * grid)
+      let done = 0
+      for (const batch of batches) {
+        const { page, load } = batch
+        if (row && (batch.bottom < row || batch.top >= row + rows)) {
+          done += page.length
+          continue
         }
-        if (!coarse && !done && visible.size >= 8 && performance.now() >= next) {
-          const preview = new Frame(view, true, 0.65)
-          for (const tile of visible.values()) preview.draw(tile, visible)
-          preview.finish()
-          emit(preview, Math.min(i + 8, page.length), refs.length, false)
-          next = performance.now() + 450
-        }
-        if (performance.now() - start > 28) {
-          await pause()
-          start = performance.now()
-        }
-      }
-      for (const ref of page) {
-        const tile = visible.get(`${ref.x},${ref.z}`)
-        if (tile) frame.draw(tile, visible)
-        if (performance.now() - start > 32) {
-          await pause()
+        const visible: Tiles = new Map()
+        for (let i = 0; i < load.length; i += 8) {
           if (cancelled()) return
-          start = performance.now()
+          const tiles = await Promise.all(load.slice(i, i + 8).map((ref) => this.read(ref, cut)))
+          if (cancelled()) return
+          for (const tile of tiles)
+            if (tile && tile.low <= cut) visible.set(`${tile.x / 16},${tile.z / 16}`, tile)
+          const loaded = Math.min(i + 8, page.length)
+          if (
+            quick &&
+            !row &&
+            !done &&
+            visible.size &&
+            ((first && loaded === page.length) || (loaded < page.length && performance.now() >= next))
+          ) {
+            const preview = new Frame(view, true, previewSize.factor)
+            for (const tile of visible.values()) preview.draw(tile, visible)
+            preview.finish()
+            emit(preview, loaded, refs.length, false)
+            first = false
+            next = performance.now() + 450
+          }
+          if (performance.now() - start > 28) {
+            await pause()
+            start = performance.now()
+          }
+        }
+        for (const ref of page) {
+          const tile = visible.get(`${ref.x},${ref.z}`)
+          if (tile) {
+            const cy =
+              ((a * (tile.x + 7.5 - x) + b * (tile.z + 7.5 - z)) / 2 + view.y) * unit * factor + outH / 2
+            const firstY = cy - (Math.min(cut, tile.high) + 9) * unit * factor
+            const lastY = cy - (tile.low - 9) * unit * factor
+            if (!row) {
+              batch.top = Math.min(batch.top, firstY)
+              batch.bottom = Math.max(batch.bottom, lastY)
+            }
+            if (firstY < row + rows && lastY >= row) frame.draw(tile, visible)
+          }
+          if (performance.now() - start > 32) {
+            await pause()
+            if (cancelled()) return
+            start = performance.now()
+          }
+        }
+        done += page.length
+        if (quick && done < refs.length && performance.now() >= next) {
+          if (output) resolveSamples(frame, grid, output, row * outW)
+          emit(
+            output ? { pixels: output, width: outW, height: outH } : frame,
+            Math.floor((refs.length * row) / outH + (done * rows) / outH),
+            refs.length,
+            false,
+          )
+          next = performance.now() + 600
         }
       }
-      done += page.length
-      if (!coarse && done < refs.length && performance.now() >= next) {
-        emit(frame, done, refs.length, false)
-        next = performance.now() + 600
-      }
-    }
-    if (!cancelled()) {
+      if (cancelled()) return
       frame.finish()
-      emit(frame, refs.length, refs.length, true)
+      if (output) resolveSamples(frame, grid, output, row * outW)
+      if (row + rows < outH) {
+        await pause()
+        if (cancelled()) return
+        continue
+      }
+      const final = output ? { pixels: output, width: outW, height: outH } : frame
+      if (!coarse) postProcess(final.pixels, outW, outH, view.graphics, view.pixel)
+      emit(final, refs.length, refs.length, true)
     }
   }
 }

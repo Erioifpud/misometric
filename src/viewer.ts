@@ -214,7 +214,9 @@ export class Viewer {
               ? '正在读取场景…'
               : data.final
                 ? ''
-                : `载入区块 ${data.done} / ${data.total}`,
+                : data.done === data.total
+                  ? '正在精绘…'
+                  : `渲染进度 ${Math.floor((data.done / data.total) * 100)}%`,
             canCapture: this.fine && data.final,
             ...(data.warning ? { error: `部分区块无法读取：${data.warning}` } : {}),
           })
@@ -275,7 +277,7 @@ export class Viewer {
   undoComposition() {
     if (!this.previous) return
     const { width, height } = this.view
-    this.view = { ...this.previous.view, width, height }
+    this.view = { ...this.previous.view, width, height, graphics: this.view.graphics }
     this.fitted = this.previous.fitted
     this.previous = undefined
     this.publish({ canUndo: false })

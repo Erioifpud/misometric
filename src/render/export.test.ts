@@ -5,6 +5,9 @@ import { Frame } from './frame'
 import { defaults } from './view'
 import { Tile } from './tile'
 import { blueprintPng } from './export'
+import { balanced } from './graphics'
+import { Landscape } from './landscape'
+import type { Raster } from './sampling'
 
 async function decode(blob: Blob) {
   const png = Buffer.from(await blob.arrayBuffer())
@@ -145,6 +148,56 @@ it('跨区块两层玻璃按远近叠色，能看见后方红石灯，绘制顺�
   const i = 32 * 96 + 48
   expect(lit[i] >>> 24).toBe(255)
   expect((lit[i] & 255) - (dark[i] & 255)).toBeGreaterThan(30)
+})
+
+it('全貌的九次采样、光追和后期在横纵拼缝与同尺寸视口一致', async () => {
+  const builder = new Builder()
+  builder.region({ x: 0, y: 0, z: 0 }, { x: 21, y: 4, z: 13 })
+  for (let x = 0; x < 21; x++)
+    for (let z = 0; z < 13; z++) {
+      builder.set(x, 0, z, 'minecraft:water')
+      if ((x + z) % 5 === 0) builder.set(x, 3, z, 'minecraft:glowstone')
+      if ((x + z) % 5 === 2) builder.set(x, 1, z, 'minecraft:glass')
+    }
+  const scene = builder.scene('水道', '蓝图')
+  const settings = {
+    ...defaults,
+    pixel: false,
+    unit: 16,
+    x: 10,
+    y: 1.5,
+    z: 6,
+    width: 608,
+    height: 400,
+    graphics: {
+      ...balanced,
+      samples: 9 as const,
+      quick: false,
+      shadows: 'soft' as const,
+      reflections: 'water' as const,
+      fxaa: true,
+      exposure: 0.1,
+      glow: 0.6,
+      clarity: 0.5,
+    },
+  }
+  const { width, height, pixels } = await decode(
+    await blueprintPng(scene, settings, new AbortController().signal, () => {}),
+  )
+  expect([width, height]).toEqual([settings.width, settings.height])
+  const viewport = new Landscape(scene)
+  await viewport.prepare()
+  let final!: Raster
+  await viewport.render(
+    settings,
+    false,
+    1,
+    () => false,
+    (frame) => {
+      final = frame
+    },
+  )
+  expect(pixels.equals(Buffer.from(final.pixels.buffer))).toBe(true)
 })
 
 it('取消时终止拼接，不生成部分 PNG', async () => {

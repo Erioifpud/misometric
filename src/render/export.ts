@@ -4,11 +4,12 @@ import { PngWriter } from './png'
 import { Tile, type Tiles } from './tile'
 import { shift, recommendedUnit, type View } from './view'
 import { lowest, Silhouette } from './silhouette'
+import { resolveSamples } from './sampling'
+import { postProcess, postRadius } from './post'
 
 const unit = recommendedUnit
 const tileWidth = 512
 const padding = 32
-const bleed = 1 // Keep the four neighbours used by the pixel-art outline pass.
 
 interface Extent {
   tile: Tile
@@ -33,42 +34,6 @@ function project(tile: Tile, turn: number, originY: number): Extent {
     right: bounds.right * unit,
     top: (bounds.top + originY) * unit,
     bottom: (bounds.bottom + originY) * unit,
-  }
-}
-
-// Copy only the interior. The smooth style renders at 2×; average in
-// premultiplied alpha so translucent outer pixels don't develop black fringes.
-function composite(frame: Frame, rows: Uint8Array, stride: number, offset: number, scale: number) {
-  const { width, height, pixels } = frame
-  const bytes = new Uint8Array(pixels.buffer)
-  for (let y = bleed * scale; y < height - bleed * scale; y += scale, offset += stride) {
-    const start = y * width + bleed * scale
-    if (scale === 1) {
-      rows.set(bytes.subarray(start * 4, (start + width - 2 * bleed) * 4), offset)
-      continue
-    }
-    for (let p = start, out = offset; p < start + width - 4; p += 2, out += 4) {
-      const a = pixels[p],
-        b = pixels[p + 1],
-        c = pixels[p + width],
-        d = pixels[p + width + 1]
-      if (!(a | b | c | d)) continue
-      const aa = a >>> 24,
-        ab = b >>> 24,
-        ac = c >>> 24,
-        ad = d >>> 24
-      const sum = aa + ab + ac + ad
-      for (let j = 0; j < 3; j++) {
-        const shift = j * 8
-        rows[out + j] =
-          (((a >>> shift) & 255) * aa +
-            ((b >>> shift) & 255) * ab +
-            ((c >>> shift) & 255) * ac +
-            ((d >>> shift) & 255) * ad) /
-          sum
-      }
-      rows[out + 3] = Math.round(sum / 4)
-    }
   }
 }
 
@@ -116,7 +81,10 @@ export async function blueprintPng(
     if (performance.now() - lastYield > 16) await yieldToViewer()
   }
   if (!Number.isFinite(left)) throw new Error('蓝图中没有可见方块')
-  const margin = padding + (view.pixel && view.edge > 0 ? bleed : 0)
+  const g = view.graphics
+  // Padding belongs to the finished image. Bleed is discarded after filtering.
+  const margin = padding + (view.pixel && view.edge > 0 ? 1 : 0)
+  const bleed = !view.pixel && (g.fxaa || g.glow || g.clarity) ? postRadius : 1
   left -= margin
   top -= margin
   const width = right + margin - left,
@@ -127,10 +95,10 @@ export async function blueprintPng(
   const stride = width * 4 + 1 // leading zero selects PNG filter None for each row
   const bandHeight = Math.max(1, Math.min(256, Math.floor((8 * 1024 * 1024) / stride)))
   const rows = new Uint8Array(stride * Math.min(height, bandHeight))
-  const scale = view.pixel ? 1 : 2
+  const grid = view.pixel ? 1 : Math.sqrt(g.samples)
   for (let y = 0; y < height; y += bandHeight) {
     const h = Math.min(bandHeight, height - y)
-    const band = extents.filter((e) => e.bottom >= top + y && e.top <= top + y + h)
+    const band = extents.filter((e) => e.bottom >= top + y - bleed && e.top <= top + y + h + bleed)
     if (y) rows.fill(0, 0, h * stride)
     for (let x = 0; x < width; x += tileWidth) {
       const w = Math.min(tileWidth, width - x)
@@ -147,14 +115,21 @@ export async function blueprintPng(
       shift(region, left + x + w / 2, top + y + h / 2)
       let frame: Frame | undefined
       for (const e of band) {
-        if (e.right < left + x || e.left > left + x + w) continue
-        frame ??= new Frame(region, false, scale)
+        if (e.right < left + x - bleed || e.left > left + x + w + bleed) continue
+        frame ??= new Frame(region, false, grid)
         frame.draw(e.tile, tiles)
         if (performance.now() - lastYield > 16) await yieldToViewer()
       }
       if (frame) {
         frame.finish()
-        composite(frame, rows, stride, 1 + 4 * x, scale)
+        const pixels = grid === 1 ? frame.pixels : new Uint32Array(region.width * region.height)
+        if (grid !== 1) resolveSamples(frame, grid, pixels, 0)
+        postProcess(pixels, region.width, region.height, g, view.pixel)
+        const bytes = new Uint8Array(pixels.buffer)
+        for (let j = 0; j < h; j++) {
+          const start = ((j + bleed) * region.width + bleed) * 4
+          rows.set(bytes.subarray(start, start + w * 4), j * stride + 1 + 4 * x)
+        }
       }
       update(5 + Math.floor((94 * (y + (h * 0.85 * (x + w)) / width)) / height))
       if (performance.now() - lastYield > 16) await yieldToViewer()
