@@ -6,6 +6,8 @@ import {
   Camera,
   Check,
   ChevronDown,
+  ChevronRight,
+  MonitorCog,
   FileBox,
   FolderOpen,
   FolderUp,
@@ -30,6 +32,7 @@ import {
 } from 'lucide-react'
 import { Viewer, start, backgrounds } from './viewer'
 import { McpPanel } from './mcp/Panel'
+import { GraphicsPanel } from './GraphicsPanel'
 import { isDark } from './mcp/bridge'
 import { defaults, directions, cos, sin, recommendedUnit } from './render/view'
 import { desktop, listenDrop, pickFiles, saveFile } from './files'
@@ -85,7 +88,8 @@ function App() {
     }, setDrop)
     const resize = () => engine.resize()
     const keys = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.ctrlKey || e.altKey || e.metaKey) return
+      if ((e.target instanceof HTMLInputElement && e.key !== 'Escape') || e.ctrlKey || e.altKey || e.metaKey)
+        return
       switch (e.key.toLowerCase()) {
         case 'escape':
           setMenu('')
@@ -312,11 +316,19 @@ function App() {
               className="square"
               title="显示设置"
               aria-label="显示设置"
-              aria-expanded={menu === 'settings'}
-              onClick={() => toggle('settings')}
+              aria-expanded={menu === 'settings' || menu === 'graphics'}
+              onClick={() => (menu === 'graphics' ? setMenu('') : toggle('settings'))}
             >
               <SlidersHorizontal />
             </button>
+            {menu === 'graphics' && (
+              <GraphicsPanel
+                view={view}
+                change={(graphics, moving) => change({ graphics }, moving)}
+                back={() => setMenu('settings')}
+                close={() => setMenu('')}
+              />
+            )}
             {menu === 'settings' && info && (
               <section className="popup settings right">
                 <div className="row">
@@ -325,6 +337,11 @@ function App() {
                     <X size={16} />
                   </button>
                 </div>
+                <button className="advanced" onClick={() => setMenu('graphics')}>
+                  <MonitorCog />
+                  高级图形设置
+                  <ChevronRight />
+                </button>
                 <label>
                   <Palette />
                   渲染风格

@@ -1,0 +1,143 @@
+.settings .advanced {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 9px;
+  padding: 10px;
+  margin: 12px 0 0;
+  border: 1px solid #dce7e2;
+  font-size: 13px;
+  font-weight: 550;
+}
+.settings .advanced svg {
+  color: var(--green);
+}
+.settings .advanced svg:last-child {
+  margin-left: auto;
+  color: var(--muted);
+}
+.settings.graphics {
+  width: min(344px, calc(100vw - 32px));
+  padding: 13px 17px 0;
+  overscroll-behavior: contain;
+}
+.graphics .quality {
+  background: #eef6f2;
+  border-radius: 12px;
+  margin-top: 12px;
+  padding: 6px 10px 10px;
+}
+.graphics .quality .row {
+  padding: 0 3px;
+  margin-bottom: 4px;
+  font-weight: 550;
+}
+.graphics .quality output {
+  font-weight: normal;
+  color: var(--green);
+}
+.graphics .profiles,
+.graphics .tabs,
+.graphics .summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.graphics .profiles button,
+.graphics .tabs button {
+  flex: 1;
+  gap: 5px;
+  height: 34px;
+  font-size: 13px;
+}
+.graphics .profiles button[aria-pressed='true'] {
+  background: var(--green);
+  color: white;
+  box-shadow: 0 2px 4px #16483420;
+}
+.graphics .profiles span {
+  display: flex;
+  align-items: flex-end;
+  gap: 1.5px;
+}
+.graphics .profiles i {
+  display: block;
+  width: 2px;
+  background: currentColor;
+  border-radius: 2px;
+}
+.graphics .tabs {
+  margin-top: 12px;
+  border-bottom: 1px solid var(--line);
+  padding: 0 0 5px;
+  color: var(--muted);
+}
+.graphics .tabs button[aria-pressed='true'] {
+  background: #eef6f2;
+  color: var(--green);
+  font-weight: 600;
+}
+.graphics .options {
+  min-height: 245px;
+  padding: 0 2px;
+}
+.graphics .choice {
+  margin: 15px 0;
+}
+.graphics .segments {
+  margin-top: 7px;
+}
+.graphics .segments button {
+  font-size: 12px;
+}
+.graphics :disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.graphics .options .row:has(:disabled),
+.graphics label:has(:disabled),
+.graphics .choice:has(:disabled) {
+  color: #778785;
+}
+.graphics p {
+  margin: 15px 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.graphics .summary {
+  position: sticky;
+  bottom: 0;
+  background: white;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.graphics .summary button {
+  color: var(--green);
+  height: 28px;
+  padding: 0 8px;
+  gap: 6px;
+}
+.graphics .summary svg.lucide {
+  width: 14px;
+}
+@media (max-height: 660px) {
+  .settings.graphics {
+    padding-top: 9px;
+  }
+  .graphics .quality,
+  .graphics .tabs {
+    margin-top: 6px;
+  }
+  .graphics .options {
+    min-height: unset;
+  }
+  .graphics .choice,
+  .graphics label,
+  .graphics p {
+    margin: 10px 0;
+  }
+}
