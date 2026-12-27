@@ -1,5 +1,6 @@
 import ViewerWorker from './worker?worker&inline'
 import type { InputFile } from './domain'
+import { CanvasShader } from './render/shader'
 import type { Reply, Request } from './protocol'
 import { cos, defaults, fit, maxUnit, recommendedUnit, shift, sin, type View } from './render/view'
 
@@ -11,12 +12,25 @@ export interface Status {
   progress: string
   error: string
   canCapture: boolean
+  background: string
+  grid: boolean
+  filtered: boolean
   composing?: boolean
   canUndo?: boolean
   exportPercent?: number
 }
 const initial: View = { ...defaults, width: innerWidth, height: innerHeight, x: 0, y: 0, z: 0, unit: 8 }
-export const start: Status = { view: initial, zoom: 100, progress: '', error: '', canCapture: false }
+export const backgrounds = ['#f1f4f3', '#f6f2e8', '#e0edf4', '#252e36']
+export const start: Status = {
+  view: initial,
+  zoom: 100,
+  progress: '',
+  error: '',
+  canCapture: false,
+  background: backgrounds[0],
+  grid: true,
+  filtered: false,
+}
 const text = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export class Viewer {
@@ -37,6 +51,9 @@ export class Viewer {
   private fileTicket = 0
   private exportId = 0
   private job?: PromiseWithResolvers<Blob>
+  private shader?: CanvasShader
+  private original?: ImageData
+  private settled?: PromiseWithResolvers<void>
   constructor(
     private canvas: HTMLCanvasElement,
     private update: (s: Status) => void,
@@ -51,6 +68,65 @@ export class Viewer {
       zoom: (this.view.unit / this.unit) * 100,
     }
     this.update(this.status)
+    if (
+      this.settled &&
+      !this.status.composing &&
+      !this.status.progress &&
+      (this.status.canCapture || this.status.error)
+    ) {
+      if (this.status.canCapture) this.settled.resolve()
+      else this.settled.reject(new Error(this.status.error))
+      this.settled = undefined
+    }
+  }
+
+  get current() {
+    return this.status
+  }
+
+  // Wait on the same final frame that enables the export button. The native
+  // window can be in the background where animation callbacks are throttled.
+  async whenReady() {
+    if (this.status.canCapture && !this.status.composing && !this.status.progress) return
+    if (this.status.error && !this.status.progress) throw new Error(this.status.error)
+    const task = (this.settled ??= Promise.withResolvers<void>())
+    const timeout = window.setTimeout(() => task.reject(new Error('画布仍在渲染，请稍后重试')), 15000)
+    try {
+      await task.promise
+    } finally {
+      clearTimeout(timeout)
+      if (this.settled === task) this.settled = undefined
+    }
+  }
+
+  setBackdrop(background: string, grid: boolean) {
+    this.publish({ background: background.toLowerCase(), grid })
+  }
+
+  setShader(source: string) {
+    const context = this.canvas.getContext('2d')!
+    const shader = this.shader ?? new CanvasShader()
+    try {
+      shader.set(source)
+      const image = this.original ?? context.getImageData(0, 0, this.canvas.width, this.canvas.height)
+      shader.draw(image, context)
+      this.original = image
+      this.shader = shader
+      this.publish({ filtered: true })
+    } catch (error) {
+      if (!this.shader) shader.dispose()
+      throw error
+    }
+  }
+
+  clearShader() {
+    if (!this.shader) return
+    this.shader.dispose()
+    this.shader = undefined
+    if (this.original && this.status.canCapture)
+      this.canvas.getContext('2d')!.putImageData(this.original, 0, 0)
+    this.original = undefined
+    this.publish({ filtered: false })
   }
 
   async open(input?: Promise<InputFile[]>) {
@@ -118,9 +194,19 @@ export class Viewer {
           const canvas = this.canvas
           if (canvas.width !== width) canvas.width = width
           if (canvas.height !== height) canvas.height = height
-          canvas
-            .getContext('2d')!
-            .putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0)
+          const image = new ImageData(new Uint8ClampedArray(pixels), width, height)
+          const context = canvas.getContext('2d')!
+          if (!this.shader || !data.final || !this.fine) context.putImageData(image, 0, 0)
+          else {
+            this.original = image
+            try {
+              this.shader.draw(image, context)
+            } catch (error) {
+              this.clearShader()
+              context.putImageData(image, 0, 0)
+              this.publish({ error: text(error) })
+            }
+          }
           this.snapshot = this.requested
           this.transform()
           this.publish({
@@ -261,11 +347,18 @@ export class Viewer {
     this.refresh(true)
   }
 
-  change(settings: Partial<typeof defaults>, moving = false) {
+  change(settings: Partial<Omit<View, 'width' | 'height'>>, moving = false) {
     const v = this.view
     const old = v.cut
     Object.assign(v, settings)
-    if (settings.cut !== undefined && this.status.scene) {
+    if (
+      settings.unit !== undefined ||
+      settings.x !== undefined ||
+      settings.y !== undefined ||
+      settings.z !== undefined
+    )
+      this.fitted = false
+    if (settings.y === undefined && settings.cut !== undefined && this.status.scene) {
       const y = this.status.scene.info.center.y
       v.y += Math.min(y, v.cut) - Math.min(y, old)
     }
@@ -305,6 +398,8 @@ export class Viewer {
     this.publish({ error: '' })
   }
   close() {
+    this.shader?.dispose()
+    this.settled?.reject(new Error('画布已关闭'))
     this.cancelExport()
     this.fileTicket++
     this.worker?.terminate()
