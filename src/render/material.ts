@@ -115,10 +115,22 @@ const family: [RegExp, number][] = [
 ]
 // Local bounds and optional colour. For a tilted post the horizontal bounds
 // describe its top; lean is the horizontal displacement from foot to top.
-export type Box = [x0: number, y0: number, z0: number, x1: number, y1: number, z1: number,
-  color?: number, lean?: [number, number]]
+export type Box = [
+  x0: number,
+  y0: number,
+  z0: number,
+  x1: number,
+  y1: number,
+  z1: number,
+  color?: number,
+  lean?: [number, number],
+  slope?: [number, number], // height gradient along X/Z; y0 and y1 are measured at the low end
+]
 export interface Material {
   name: string
+  state: string
+  faces?: Faces
+  opacity?: number
   color: number
   side: number
   boxes?: Box[]

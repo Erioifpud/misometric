@@ -11,10 +11,14 @@ for (const [key, raw] of Object.entries(legacy.blocks)) {
     states[code] = `minecraft:redstone_wire[power=${meta}]`
     continue
   }
-  if (raw.includes('_fence[')) {
+  if (raw.includes('_fence[') || raw.includes('glass_pane[')) {
     states[code] = raw.slice(0, start)
     continue
   }
+  // Old numeric doors split orientation across two cells. Discard only the
+  // synthetic defaults so the model can pair the real metadata at draw time.
+  const door = raw.includes('_door[')
+  const upper = (meta & 8) !== 0
   const state =
     start < 0
       ? raw
@@ -22,6 +26,11 @@ for (const [key, raw] of Object.entries(legacy.blocks)) {
         raw
           .slice(start + 1, -1)
           .split(',')
+          .filter((field) => {
+            if (id === 132) return !/^(east|west|south|north)=/.test(field)
+            if (door) return !(upper ? /^(facing|open)=/ : /^(hinge|powered)=/).test(field)
+            return true
+          })
           .sort()
           .join(',') +
         ']'
