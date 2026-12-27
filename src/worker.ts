@@ -2,7 +2,9 @@ import type { InputFile } from './domain'
 import { catalog, message, type Catalog } from './catalog'
 import { island } from './island'
 import { Landscape } from './render/landscape'
+import { blueprintPng } from './render/export'
 import type { Reply, Request } from './protocol'
+import type { View } from './render/view'
 
 function send(reply: Reply) {
   // A progressive snapshot still belongs to the renderer until the last page.
@@ -30,6 +32,22 @@ let landscape: Landscape | undefined
 let generation = 0
 let queued: Extract<Request, { type: 'view' }> | undefined
 let busy = false
+let exporting: AbortController | undefined
+
+async function exportScene(id: number, view: View) {
+  const task = new AbortController()
+  exporting = task
+  try {
+    const blob = await blueprintPng(landscape!.scene, view, task.signal, (percent) => {
+      send({ type: 'exportProgress', id, percent })
+    })
+    if (!task.signal.aborted) send({ type: 'exportDone', id, blob })
+  } catch (error) {
+    if (!task.signal.aborted) send({ type: 'exportError', id, message: message(error) })
+  } finally {
+    if (exporting === task) exporting = undefined
+  }
+}
 
 async function paint() {
   if (busy) return
@@ -73,6 +91,10 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
       pending.delete(data.id)
       if (data.bytes) request.resolve(data.bytes)
       else request.reject(new Error(data.error))
+    } else if (data.type === 'export') {
+      await exportScene(data.id, data.view)
+    } else if (data.type === 'cancelExport') {
+      exporting?.abort()
     } else if (data.type === 'view') {
       queued = data
       await paint()

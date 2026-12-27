@@ -27,7 +27,7 @@ import {
   X,
 } from 'lucide-react'
 import { Viewer, start } from './viewer'
-import { defaults, directions, cos, sin } from './render/view'
+import { defaults, directions, cos, sin, recommendedUnit } from './render/view'
 import { desktop, listenDrop, pickFiles, saveFile } from './files'
 import './style.css'
 
@@ -65,7 +65,7 @@ function App() {
   const [grid, setGrid] = useState(true)
   const [bg, setBg] = useState(0)
   const [notice, setNotice] = useState('')
-  const { scene, view, zoom, error, progress } = status
+  const { scene, view, zoom, error, progress, exportPercent } = status
   const info = scene?.info
   const demo = info?.format === '示例场景'
   const pointer = useRef<{ x: number; y: number; id: number } | null>(null)
@@ -136,16 +136,20 @@ function App() {
     const t = setTimeout(() => setNotice(''), 3400)
     return () => clearTimeout(t)
   }, [notice])
-  const capture = () => {
-    canvas.current?.toBlob(async (blob) => {
-      try {
-        if (!blob) throw new Error('无法生成图片')
-        await saveFile(blob, `${info?.name}-${directions[view.turn]}.png`)
-        setNotice('已导出透明背景 PNG')
-      } catch (e) {
-        if (!(e instanceof Error && e.name === 'AbortError')) setNotice(String(e))
-      }
-    })
+  const capture = async (full: boolean) => {
+    if (!info || !canvas.current || !viewer.current) return
+    setNotice('')
+    const name = `${info.name}-${directions[view.turn]}${full ? '-全貌' : ''}.png`
+    try {
+      const blob = full
+        ? await viewer.current.exportBlueprint()
+        : await new Promise<Blob | null>((resolve) => canvas.current!.toBlob(resolve))
+      if (!blob) throw new Error('无法生成图片')
+      await saveFile(blob, name)
+      setNotice(full ? '已导出蓝图全貌 PNG' : '已导出透明背景 PNG')
+    } catch (e) {
+      if (!(e instanceof Error && e.name === 'AbortError')) setNotice(String(e))
+    }
   }
   const change = (values: Partial<typeof defaults>, moving = false) => viewer.current?.change(values, moving)
   return (
@@ -271,11 +275,23 @@ function App() {
             className="square"
             title="导出透明 PNG"
             aria-label="导出透明 PNG"
-            disabled={!status.exporting}
-            onClick={capture}
+            disabled={!status.canCapture}
+            onClick={() => void capture(false)}
           >
             <Camera />
           </button>
+          {info?.bounds && !demo && (
+            <button
+              className="square full-export"
+              aria-label="导出蓝图全貌"
+              title={`导出蓝图全貌 PNG · 方块宽 ${recommendedUnit * 2} px · 全部高度 · 透明留白`}
+              disabled={exportPercent !== undefined}
+              onClick={() => void capture(true)}
+            >
+              <ImageDown />
+              <span>导出全貌</span>
+            </button>
+          )}
           <div className="anchor" data-popup="">
             <button
               className="square"
@@ -309,11 +325,11 @@ function App() {
                 {view.pixel && (
                   <button
                     className="pixel-scale"
-                    aria-pressed={view.unit === 16}
+                    aria-pressed={view.unit === recommendedUnit}
                     onClick={() => viewer.current?.alignPixels()}
                   >
                     <Scan />
-                    推荐倍率 · 方块宽 32 px{view.unit === 16 && <Check />}
+                    推荐倍率 · 方块宽 {recommendedUnit * 2} px{view.unit === recommendedUnit && <Check />}
                   </button>
                 )}
                 <label>
@@ -426,7 +442,20 @@ function App() {
         </div>
       </header>
       <aside>
-        {error ? (
+        {exportPercent !== undefined ? (
+          <div className="toast exporting">
+            <ImageDown />
+            <div>
+              <div className="row">
+                正在导出蓝图全貌<output>{exportPercent}%</output>
+              </div>
+              <progress aria-label="蓝图全貌导出进度" value={exportPercent} max={100} />
+            </div>
+            <button onClick={() => viewer.current?.cancelExport()} title="取消导出">
+              取消
+            </button>
+          </div>
+        ) : error ? (
           <div className="toast alert">
             {error}
             <button onClick={() => viewer.current?.dismiss()}>

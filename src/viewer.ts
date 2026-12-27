@@ -1,7 +1,7 @@
 import ViewerWorker from './worker?worker&inline'
 import type { InputFile } from './domain'
 import type { Reply, Request } from './protocol'
-import { cos, defaults, fit, shift, sin, type View } from './render/view'
+import { cos, defaults, fit, recommendedUnit, shift, sin, type View } from './render/view'
 
 export type SceneInfo = Extract<Reply, { type: 'ready' }>
 export interface Status {
@@ -10,10 +10,11 @@ export interface Status {
   scene?: SceneInfo
   progress: string
   error: string
-  exporting: boolean
+  canCapture: boolean
+  exportPercent?: number
 }
 const initial: View = { ...defaults, width: innerWidth, height: innerHeight, x: 0, y: 0, z: 0, unit: 8 }
-export const start: Status = { view: initial, zoom: 100, progress: '', error: '', exporting: false }
+export const start: Status = { view: initial, zoom: 100, progress: '', error: '', canCapture: false }
 const text = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export class Viewer {
@@ -31,6 +32,8 @@ export class Viewer {
   private fine = false
   private fitted = true
   private fileTicket = 0
+  private exportId = 0
+  private job?: PromiseWithResolvers<Blob>
   constructor(
     private canvas: HTMLCanvasElement,
     private update: (s: Status) => void,
@@ -55,7 +58,10 @@ export class Viewer {
       this.opening?.terminate()
       this.publish({ progress: '正在读取场景…', error: '' })
       const worker = (this.opening = new ViewerWorker())
-      worker.onerror = (e) => this.fail(worker, e.message || '渲染线程异常')
+      worker.onerror = (e) => {
+        if (worker === this.worker) this.cancelExport()
+        this.fail(worker, e.message || '渲染线程异常')
+      }
       worker.onmessage = async ({ data }: MessageEvent<Reply>) => {
         if (data.type === 'read') {
           try {
@@ -66,8 +72,23 @@ export class Viewer {
           } catch (e) {
             worker.postMessage({ type: 'read', id: data.id, error: text(e) } satisfies Request)
           }
+        } else if (
+          data.type === 'exportProgress' ||
+          data.type === 'exportDone' ||
+          data.type === 'exportError'
+        ) {
+          if (!this.job || data.id !== this.exportId || worker !== this.worker) return
+          if (data.type === 'exportProgress') {
+            this.publish({ exportPercent: data.percent })
+            return
+          }
+          if (data.type === 'exportDone') this.job.resolve(data.blob)
+          else this.job.reject(new Error(data.message))
+          this.job = undefined
+          this.publish({ exportPercent: undefined })
         } else if (data.type === 'error') this.fail(worker, data.message)
         else if (data.type === 'ready') {
+          this.cancelExport()
           if (this.worker !== worker) {
             this.worker?.terminate()
             this.worker = worker
@@ -92,7 +113,7 @@ export class Viewer {
               : data.final
                 ? ''
                 : `载入区块 ${data.done} / ${data.total}`,
-            exporting: this.fine && data.final,
+            canCapture: this.fine && data.final,
             ...(data.warning ? { error: `部分区块无法读取：${data.warning}` } : {}),
           })
         }
@@ -113,6 +134,22 @@ export class Viewer {
       this.opening = undefined
     }
     this.publish({ error, progress: '' })
+  }
+
+  exportBlueprint() {
+    if (this.job) return this.job.promise
+    this.job = Promise.withResolvers<Blob>()
+    this.publish({ exportPercent: 0, error: '' })
+    this.worker!.postMessage({ type: 'export', id: ++this.exportId, view: this.view } satisfies Request)
+    return this.job.promise
+  }
+
+  cancelExport() {
+    if (!this.job) return
+    this.worker?.postMessage({ type: 'cancelExport' } satisfies Request)
+    this.job.reject(new DOMException('已取消全貌导出', 'AbortError'))
+    this.job = undefined
+    this.publish({ exportPercent: undefined })
   }
 
   select(index: number) {
@@ -150,7 +187,7 @@ export class Viewer {
     clearTimeout(this.timer)
     cancelAnimationFrame(this.raf)
     this.fine = false
-    this.publish({ exporting: false })
+    this.publish({ canCapture: false })
     if (!interacting) return this.draw(false)
     this.raf = requestAnimationFrame((now) => {
       this.transform()
@@ -169,7 +206,7 @@ export class Viewer {
   }
 
   alignPixels() {
-    this.view.unit = 16
+    this.view.unit = recommendedUnit
     this.fitted = false
     this.refresh()
   }
@@ -227,6 +264,7 @@ export class Viewer {
     this.publish({ error: '' })
   }
   close() {
+    this.cancelExport()
     this.fileTicket++
     this.worker?.terminate()
     this.opening?.terminate()
