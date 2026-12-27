@@ -19,6 +19,7 @@ import {
   RotateCw,
   Scan,
   SlidersHorizontal,
+  Square,
   SunMedium,
   Trees,
   Upload,
@@ -26,9 +27,10 @@ import {
 } from 'lucide-react'
 import { Viewer, start } from './viewer'
 import { defaults, directions, cos, sin } from './render/view'
-import { listenDrop, pickFiles, saveFile } from './files'
+import { desktop, listenDrop, pickFiles, saveFile } from './files'
 import './style.css'
 
+const controls = desktop?.win
 const backgrounds = ['#f1f4f3', '#f6f2e8', '#e0edf4', '#252e36']
 function Axis({ turn }: { turn: number }) {
   const c = cos[turn],
@@ -180,14 +182,14 @@ function App() {
       >
         <canvas ref={canvas} aria-label="等距场景" />
       </div>
-      <header>
+      <header data-tiny-drag={controls ? '' : undefined}>
         <div className="identity">
           <div className="brand">
-            <img src="/logo.svg" alt="" />
+            <img src="/logo.svg" alt="" draggable={false} />
             Misometric
           </div>
           <i className="divider" />
-          <div className="anchor title" data-popup="">
+          <div className="anchor title" data-popup="" data-tiny-nodrag="">
             <button className="scene" onClick={() => toggle('scene')} aria-expanded={menu === 'scene'}>
               <span>{scene?.names[scene.index] || '场景'}</span>
               {demo && <small>示例</small>}
@@ -232,7 +234,7 @@ function App() {
             )}
           </div>
         </div>
-        <div className="actions">
+        <div className="actions" data-tiny-nodrag="">
           <div className="split" data-popup="">
             <button onClick={() => open(false)} title="打开文件或 ZIP">
               <FolderOpen size={18} />
@@ -381,6 +383,19 @@ function App() {
               </section>
             )}
           </div>
+          {controls && (
+            <div className="window-controls">
+              <button title="最小化" aria-label="最小化" onClick={() => controls.minimize()}>
+                <Minus />
+              </button>
+              <button title="最大化 / 还原" aria-label="最大化 / 还原" onClick={() => controls.zoom()}>
+                <Square />
+              </button>
+              <button title="关闭窗口" aria-label="关闭窗口" onClick={() => controls.close()}>
+                <X />
+              </button>
+            </div>
+          )}
         </div>
       </header>
       <aside>

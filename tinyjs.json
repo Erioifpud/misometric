@@ -7,7 +7,8 @@
   "minTinyjsVersion": "0.84.0",
   "size": "1360x840",
   "pageOrigin": "app",
-  "chrome": { "menu": false },
+  "chrome": { "menu": false, "frame": false, "windowControls": false },
+  "linux": { "windowPlacement": true, "chrome": { "windowControls": true } },
   "rememberWindows": true,
   "backend": "src/backend/main.ts",
   "frontend": { "dir": "web-dist" }

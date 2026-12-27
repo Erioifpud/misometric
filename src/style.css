@@ -119,6 +119,51 @@ header {
 header > * {
   pointer-events: auto;
 }
+header[data-tiny-drag] {
+  inset: 0 0 auto;
+  padding: 9px 10px 9px 18px;
+  gap: 32px;
+  pointer-events: auto;
+  background: #f8fbfaf7;
+  color: #253737;
+  border-bottom: 1px solid #193e351c;
+  --muted: #637775;
+  --line: #dde5e3;
+}
+header[data-tiny-drag] .identity {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+header[data-tiny-drag] .brand {
+  font-size: 19px;
+  gap: 8px;
+}
+header[data-tiny-drag] img {
+  width: 28px;
+  height: 30px;
+}
+.window-controls {
+  display: flex;
+  padding-left: 10px;
+  margin-left: 4px;
+  border-left: 1px solid var(--line);
+}
+.window-controls button {
+  width: 42px;
+  height: 34px;
+}
+.window-controls button:hover {
+  background: #ddeae5;
+}
+.window-controls button:last-child:hover {
+  color: white;
+  background: #c7433e;
+}
+.window-controls .lucide-square {
+  width: 14px;
+  height: 14px;
+}
 .brand {
   font-weight: 750;
   font-size: 22px;

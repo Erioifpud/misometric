@@ -16,7 +16,12 @@ type LocalHandle =
       }): Promise<Array<{ kind: string; path: string; size: number; handle: LocalHandle }>>
     }
 interface Desktop {
-  win: { onDrop(listener: (paths: string[]) => void): () => void }
+  win: {
+    onDrop(listener: (paths: string[]) => void): () => void
+    minimize(): Promise<void>
+    zoom(): Promise<void>
+    close(): Promise<void>
+  }
   files: {
     fromDrop(path: string): Promise<LocalHandle>
     showOpenFilePicker(options: { multiple: boolean }): Promise<LocalHandle[]>
@@ -24,7 +29,7 @@ interface Desktop {
     showSaveFilePicker(options: { suggestedName: string }): Promise<FileSystemFileHandle>
   }
 }
-const desktop = (window as Window & { tiny?: Desktop }).tiny
+export const desktop = (window as Window & { tiny?: Desktop }).tiny
 
 export function inputOf(file: LocalFile, path = file.name): InputFile {
   return {
