@@ -530,34 +530,18 @@ function App() {
         <i className="divider" />
         <button
           className="compose"
-          aria-label="一键出片"
-          title={`一键出片 (A) · 自动选择${info?.bounds ? '主体' : '中心附近建筑'}的角度、缩放和光照`}
+          aria-label="自动构图"
+          title={`自动构图 (A) · 为${info?.bounds ? '主体' : '中心附近建筑'}调整取景、留白和光照`}
           disabled={!status.canCapture || status.composing || !!progress || exportPercent !== undefined}
           onClick={() => viewer.current?.compose()}
         >
           <Sparkles />
-          {!status.canUndo && <span>一键出片</span>}
+          <span>自动构图</span>
         </button>
         {status.canUndo && (
-          <>
-            <button
-              title="撤销一键出片"
-              aria-label="撤销一键出片"
-              onClick={() => viewer.current?.undoComposition()}
-            >
-              <Undo2 />
-            </button>
-            <button
-              className="compose"
-              title="保存当前构图为透明 PNG"
-              aria-label="保存成片"
-              disabled={!status.canCapture || status.composing}
-              onClick={() => void capture(false)}
-            >
-              <ImageDown />
-              <span>保存成片</span>
-            </button>
-          </>
+          <button title="撤销自动构图" aria-label="撤销自动构图" onClick={() => viewer.current?.undoComposition()}>
+            <Undo2 />
+          </button>
         )}
       </nav>
       <Axis turn={view.turn} />
