@@ -1,0 +1,460 @@
+import { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  Compass,
+  Box,
+  Camera,
+  Check,
+  ChevronDown,
+  FileBox,
+  FolderOpen,
+  FolderUp,
+  ImageDown,
+  Layers3,
+  LoaderCircle,
+  Minus,
+  Mouse,
+  Plus,
+  RotateCcw,
+  RotateCw,
+  Scan,
+  SlidersHorizontal,
+  SunMedium,
+  Trees,
+  Upload,
+  X,
+} from 'lucide-react'
+import { Viewer, start } from './viewer'
+import { defaults, directions, cos, sin } from './render/view'
+import { listenDrop, pickFiles, saveFile } from './files'
+import './style.css'
+
+const backgrounds = ['#f1f4f3', '#f6f2e8', '#e0edf4', '#252e36']
+function Axis({ turn }: { turn: number }) {
+  const c = cos[turn],
+    s = sin[turn]
+  return (
+    <svg className="axis" viewBox="-54 -54 108 100" aria-label={`从${directions[turn]}观察`}>
+      {[
+        [c + s, c - s, 'X', '#dc775f'],
+        [0, -2, 'Y', '#47a07e'],
+        [s - c, c + s, 'Z', '#6098ca'],
+      ].map(([x, y, label, color]) => (
+        <g key={label} fill={String(color)}>
+          <path d={`M0,0 L${Number(x) * 28},${Number(y) * 15}`} stroke={String(color)} strokeWidth="2" />
+          <circle cx={Number(x) * 28} cy={Number(y) * 15} r="3.4" />
+          <text x={Number(x) * 40} y={Number(y) * 21 + 4}>
+            {label}
+          </text>
+        </g>
+      ))}
+      <circle r="4" fill="currentColor" />
+    </svg>
+  )
+}
+
+function App() {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const viewer = useRef<Viewer>(null)
+  const [status, setStatus] = useState(start)
+  const [menu, setMenu] = useState('')
+  const [drop, setDrop] = useState(false)
+  const [grid, setGrid] = useState(true)
+  const [bg, setBg] = useState(0)
+  const [notice, setNotice] = useState('')
+  const { scene, view, zoom, error, progress } = status
+  const info = scene?.info
+  const demo = info?.format === '示例场景'
+  const pointer = useRef<{ x: number; y: number; id: number } | null>(null)
+  const toggle = (name: string) => setMenu((old) => (old === name ? '' : name))
+  const open = (folder: boolean) => {
+    setMenu('')
+    void viewer.current?.open(pickFiles(folder))
+  }
+  useEffect(() => {
+    const engine = (viewer.current = new Viewer(canvas.current!, setStatus))
+    void engine.open()
+    const remove = listenDrop((files) => {
+      setMenu('')
+      void engine.open(files)
+    }, setDrop)
+    const resize = () => engine.resize()
+    const keys = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.ctrlKey || e.altKey || e.metaKey) return
+      switch (e.key.toLowerCase()) {
+        case 'escape':
+          setMenu('')
+          engine.dismiss()
+          break
+        case 'q':
+          engine.turn(-1)
+          break
+        case 'e':
+          engine.turn(1)
+          break
+        case 'f':
+          engine.reset(true)
+          break
+        case '0':
+          engine.reset()
+          break
+        case '=':
+        case '+':
+          engine.zoom(1.25)
+          break
+        case '-':
+          engine.zoom(0.8)
+          break
+        case 'arrowleft':
+          engine.pan(60, 0)
+          break
+        case 'arrowright':
+          engine.pan(-60, 0)
+          break
+        case 'arrowup':
+          engine.pan(0, 60)
+          break
+        case 'arrowdown':
+          engine.pan(0, -60)
+          break
+      }
+    }
+    window.addEventListener('resize', resize)
+    window.addEventListener('keydown', keys)
+    return () => {
+      engine.close()
+      remove()
+      window.removeEventListener('resize', resize)
+      window.removeEventListener('keydown', keys)
+    }
+  }, [])
+  useEffect(() => {
+    if (!notice) return
+    const t = setTimeout(() => setNotice(''), 3400)
+    return () => clearTimeout(t)
+  }, [notice])
+  const capture = () => {
+    canvas.current?.toBlob(async (blob) => {
+      try {
+        if (!blob) throw new Error('无法生成图片')
+        await saveFile(blob, `${info?.name}-${directions[view.turn]}.png`)
+        setNotice('已导出透明背景 PNG')
+      } catch (e) {
+        if (!(e instanceof Error && e.name === 'AbortError')) setNotice(String(e))
+      }
+    })
+  }
+  const change = (values: Partial<typeof defaults>, moving = false) => viewer.current?.change(values, moving)
+  return (
+    <main
+      className={`${bg === 3 ? 'dark' : ''} ${!demo || zoom > 110 ? 'overlay' : ''}`}
+      style={{ backgroundColor: backgrounds[bg] }}
+      onPointerDown={(e) => {
+        if (!(e.target as HTMLElement).closest('[data-popup]')) setMenu('')
+      }}
+    >
+      {grid && <div className="dots" />}
+      <div
+        className="stage"
+        onWheel={(e) =>
+          viewer.current?.zoom(
+            Math.exp(Math.max(-0.48, Math.min(0.48, -e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.00165)))),
+            e.clientX,
+            e.clientY,
+          )
+        }
+        onPointerDown={(e) => {
+          if (e.button !== 0 && e.button !== 1) return
+          e.currentTarget.setPointerCapture(e.pointerId)
+          pointer.current = { id: e.pointerId, x: e.clientX, y: e.clientY }
+        }}
+        onPointerMove={(e) => {
+          const p = pointer.current
+          if (p?.id !== e.pointerId) return
+          viewer.current?.pan(e.clientX - p.x, e.clientY - p.y)
+          p.x = e.clientX
+          p.y = e.clientY
+        }}
+        onLostPointerCapture={() => (pointer.current = null)}
+        onDoubleClick={() => viewer.current?.reset()}
+      >
+        <canvas ref={canvas} aria-label="等距场景" />
+      </div>
+      <header>
+        <div className="identity">
+          <div className="brand">
+            <img src="/logo.svg" alt="" />
+            Misometric
+          </div>
+          <i className="divider" />
+          <div className="anchor title" data-popup="">
+            <button className="scene" onClick={() => toggle('scene')} aria-expanded={menu === 'scene'}>
+              <span>{scene?.names[scene.index] || '场景'}</span>
+              {demo && <small>示例</small>}
+              <ChevronDown size={15} />
+            </button>
+            {menu === 'scene' && info && (
+              <section className="popup files">
+                <div className="caption">
+                  当前场景<span>{info.format}</span>
+                </div>
+                {scene.names.map((name, i) => (
+                  <button
+                    key={i}
+                    onClick={() => {
+                      setMenu('')
+                      if (i !== scene.index) viewer.current?.select(i)
+                    }}
+                  >
+                    <Layers3 />
+                    <span>{name}</span>
+                    {i === scene.index && <Check />}
+                  </button>
+                ))}
+                <hr />
+                <div className="meta">
+                  {info.bounds
+                    ? `${info.bounds.max.x - info.bounds.min.x + 1} × ${info.bounds.max.y - info.bounds.min.y + 1} × ${info.bounds.max.z - info.bounds.min.z + 1} 方块`
+                    : `${info.count.toLocaleString()} 个区块`}
+                </div>
+                {!demo && (
+                  <button
+                    onClick={() => {
+                      setMenu('')
+                      void viewer.current?.open()
+                    }}
+                  >
+                    <Trees />
+                    返回示例
+                  </button>
+                )}
+              </section>
+            )}
+          </div>
+        </div>
+        <div className="actions">
+          <div className="split" data-popup="">
+            <button onClick={() => open(false)} title="打开文件或 ZIP">
+              <FolderOpen size={18} />
+              打开文件
+            </button>
+            <button onClick={() => toggle('open')} title="更多打开方式" aria-expanded={menu === 'open'}>
+              <ChevronDown size={15} />
+            </button>
+            {menu === 'open' && (
+              <section className="popup files right">
+                <button onClick={() => open(false)}>
+                  <FileBox />
+                  打开文件或 ZIP
+                </button>
+                <button onClick={() => open(true)}>
+                  <FolderUp />
+                  打开存档目录
+                </button>
+                <hr />
+                <div className="meta">
+                  Java 版存档 · 区域文件 · 建筑蓝图
+                  <br />
+                  支持直接拖放到画布
+                </div>
+              </section>
+            )}
+          </div>
+          <button
+            className="square"
+            title="导出透明 PNG"
+            aria-label="导出透明 PNG"
+            disabled={!status.exporting}
+            onClick={capture}
+          >
+            <Camera />
+          </button>
+          <div className="anchor" data-popup="">
+            <button
+              className="square"
+              title="显示设置"
+              aria-label="显示设置"
+              aria-expanded={menu === 'settings'}
+              onClick={() => toggle('settings')}
+            >
+              <SlidersHorizontal />
+            </button>
+            {menu === 'settings' && info && (
+              <section className="popup settings right">
+                <div className="row">
+                  <strong>显示设置</strong>
+                  <button title="关闭" onClick={() => setMenu('')}>
+                    <X size={16} />
+                  </button>
+                </div>
+                <label>
+                  <Box />
+                  观察方向
+                </label>
+                <div className="segments">
+                  {directions.map((d, i) => (
+                    <button key={d} aria-pressed={view.turn === i} onClick={() => change({ turn: i })}>
+                      {d}
+                    </button>
+                  ))}
+                </div>
+                <label>
+                  <SunMedium />
+                  光源方向
+                </label>
+                <div className="segments">
+                  {['西南', '东南', '东北', '西北'].map((d, i) => (
+                    <button key={d} aria-pressed={view.sun === i} onClick={() => change({ sun: i })}>
+                      {d}
+                    </button>
+                  ))}
+                </div>
+                <hr />
+                <label>
+                  剖切高度<output>{view.cut === Infinity ? '全部' : `Y ${view.cut}`}</output>
+                  <input
+                    type="range"
+                    min={info.bottom}
+                    max={info.top}
+                    value={Math.min(info.top, view.cut)}
+                    onChange={(e) =>
+                      change(
+                        { cut: e.target.valueAsNumber === info.top ? Infinity : e.target.valueAsNumber },
+                        true,
+                      )
+                    }
+                  />
+                </label>
+                {(
+                  [
+                    ['shade', '阴影浓度'],
+                    ['edge', '边缘明暗'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label key={key}>
+                    {label}
+                    <output>{Math.round(view[key] * 100)}%</output>
+                    <input
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={Math.round(view[key] * 100)}
+                      onChange={(e) => change({ [key]: e.target.valueAsNumber / 100 }, true)}
+                    />
+                  </label>
+                ))}
+                <hr />
+                <div className="row">
+                  画布背景
+                  <div className="swatches">
+                    {backgrounds.map((background, i) => (
+                      <button
+                        key={i}
+                        title={['雾白', '米色', '浅蓝', '石墨'][i]}
+                        aria-pressed={bg === i}
+                        style={{ background }}
+                        onClick={() => setBg(i)}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <div className="row">
+                  显示点阵
+                  <button
+                    role="switch"
+                    aria-label="显示点阵"
+                    aria-checked={grid}
+                    onClick={() => setGrid(!grid)}
+                  />
+                </div>
+                <button
+                  className="reset"
+                  onClick={() => {
+                    change(defaults)
+                    setBg(0)
+                    setGrid(true)
+                  }}
+                >
+                  <RotateCcw size={14} />
+                  恢复默认设置
+                </button>
+              </section>
+            )}
+          </div>
+        </div>
+      </header>
+      <aside>
+        {error ? (
+          <div className="toast alert">
+            {error}
+            <button onClick={() => viewer.current?.dismiss()}>
+              <X size={16} />
+            </button>
+          </div>
+        ) : progress ? (
+          <div className="toast">
+            <LoaderCircle className="loading" />
+            {progress}
+          </div>
+        ) : (
+          notice && (
+            <div className="toast">
+              <ImageDown />
+              {notice}
+            </div>
+          )
+        )}
+      </aside>
+      <div className="hint">
+        {demo ? (
+          <>
+            <Upload />
+            拖入存档、目录或 ZIP
+          </>
+        ) : (
+          <>
+            <Mouse />
+            拖动平移 · 滚轮缩放
+          </>
+        )}
+      </div>
+      <nav>
+        <button title="向左旋转 (Q)" onClick={() => viewer.current?.turn(-1)}>
+          <RotateCcw />
+        </button>
+        <button className="compass" title="观察方向" onClick={() => viewer.current?.turn(1)}>
+          <Compass style={{ transform: `rotate(${view.turn * 90}deg)` }} />
+          {directions[view.turn]}
+        </button>
+        <button title="向右旋转 (E)" onClick={() => viewer.current?.turn(1)}>
+          <RotateCw />
+        </button>
+        <i className="divider" />
+        <button title="缩小 (-)" onClick={() => viewer.current?.zoom(0.8)}>
+          <Minus />
+        </button>
+        <button className="zoom" title="重置视图 (0)" onClick={() => viewer.current?.reset()}>
+          {zoom < 1 ? zoom.toPrecision(2) : Math.round(zoom)}%
+        </button>
+        <button title="放大 (+)" onClick={() => viewer.current?.zoom(1.25)}>
+          <Plus />
+        </button>
+        <i className="divider" />
+        <button title="适应窗口 (F)" onClick={() => viewer.current?.reset(true)}>
+          <Scan />
+        </button>
+      </nav>
+      <Axis turn={view.turn} />
+      {drop && (
+        <div className="drop">
+          <div>
+            <Upload size={32} />
+            松开以打开存档或蓝图
+          </div>
+        </div>
+      )}
+    </main>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<App />)
