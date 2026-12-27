@@ -1,8 +1,10 @@
 import { maxUnit } from '../render/view'
+import type { Graphics } from '../render/graphics'
 
 export const angles = ['SE', 'SW', 'NW', 'NE']
 export const lights = ['SW', 'SE', 'NE', 'NW']
 export interface Adjustments {
+  graphics?: Partial<Graphics>
   background?: string
   grid?: boolean
   style?: 'smooth' | 'pixel'
@@ -28,8 +30,11 @@ export interface Answer {
 }
 
 interface Field {
-  type?: 'number' | 'boolean' | 'string'
-  enum?: string[]
+  type?: 'number' | 'boolean' | 'string' | 'object'
+  enum?: (string | number)[]
+  properties?: Record<string, Field>
+  additionalProperties?: boolean
+  minProperties?: number
   description?: string
   minimum?: number
   maximum?: number
@@ -41,7 +46,45 @@ interface Field {
 }
 const position: Field = { type: 'number', minimum: -30000000, maximum: 30000000 }
 const intensity: Field = { type: 'number', minimum: 0, maximum: 1 }
+const graphics: Record<keyof Graphics, Field> = {
+  scale: {
+    type: 'number',
+    minimum: 0.5,
+    maximum: 1.5,
+    description: 'Viewport resolution scale. Pixel style near views use native resolution.',
+  },
+  samples: { type: 'number', enum: [1, 4, 9], description: 'Samples per pixel for still renders.' },
+  quick: { type: 'boolean', description: 'Show fast first pass before refinement.' },
+  motionScale: { type: 'number', minimum: 0.25, maximum: 1 },
+  fxaa: { type: 'boolean' },
+  shadows: { type: 'string', enum: ['off', 'classic', 'hard', 'soft'] },
+  ao: { type: 'string', enum: ['off', 'contact', 'ray'] },
+  aoStrength: intensity,
+  aoRadius: { type: 'number', minimum: 1, maximum: 8, multipleOf: 1 },
+  rays: { type: 'number', enum: [1, 4, 8] },
+  distance: {
+    type: 'number',
+    minimum: 2,
+    maximum: 16,
+    multipleOf: 1,
+    description: 'Ray tracing distance in blocks for shadows and reflections.',
+  },
+  reflections: { type: 'string', enum: ['off', 'water', 'materials'] },
+  reflectivity: intensity,
+  liveReflections: { type: 'boolean' },
+  exposure: { type: 'number', minimum: -1, maximum: 1 },
+  saturation: { type: 'number', minimum: 0, maximum: 2 },
+  clarity: intensity,
+  glow: intensity,
+}
 const fields: Record<keyof Adjustments, Field> = {
+  graphics: {
+    type: 'object',
+    properties: graphics,
+    additionalProperties: false,
+    minProperties: 1,
+    description: 'Partial advanced graphics settings. Pixel style disables FXAA, clarity and glow.',
+  },
   background: {
     type: 'string',
     pattern: '^#[0-9a-fA-F]{6}$',
@@ -121,6 +164,16 @@ export const tools = [
 function accepts(field: Field, value: unknown): boolean {
   if (field.anyOf) return field.anyOf.some((item) => accepts(item, value))
   if (typeof value !== field.type) return false
+  if (typeof value === 'object') {
+    if (!value || Array.isArray(value) || !field.properties) return false
+    const entries = Object.entries(value)
+    const properties = field.properties
+    return (
+      entries.length >= (field.minProperties ?? 0) &&
+      entries.every(([key, item]) => Object.hasOwn(properties, key) && accepts(properties[key], item))
+    )
+  }
+  if (field.enum && !field.enum.includes(value as string | number)) return false
   if (typeof value === 'number')
     return (
       Number.isFinite(value) &&
@@ -130,7 +183,6 @@ function accepts(field: Field, value: unknown): boolean {
     )
   if (typeof value === 'string')
     return (
-      (!field.enum || field.enum.includes(value)) &&
       (!field.pattern || new RegExp(field.pattern).test(value)) &&
       value.length >= (field.minLength ?? 0) &&
       value.length <= (field.maxLength ?? Infinity)

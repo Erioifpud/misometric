@@ -65,8 +65,9 @@ export async function runCommand(
       break
     }
     case 'adjust_view': {
-      const { background, grid, style, direction, light, cut, zoom, ...camera } = command.args
+      const { background, grid, style, direction, light, cut, zoom, graphics, ...camera } = command.args
       const patch: Partial<View> = camera
+      if (graphics) patch.graphics = { ...engine.current.view.graphics, ...graphics }
       if (cut !== undefined) {
         if (cut !== 'all' && (cut < info.bottom || cut > info.top))
           throw new Error(`剖切高度应在 ${info.bottom} 到 ${info.top} 之间`)
