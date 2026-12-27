@@ -179,6 +179,7 @@ export class Landscape {
         if (!coarse && !done && visible.size >= 8 && performance.now() >= next) {
           const preview = new Frame(view, true, 0.65)
           for (const tile of visible.values()) preview.draw(tile, visible)
+          preview.finish()
           emit(preview, Math.min(i + 8, page.length), refs.length, false)
           next = performance.now() + 450
         }

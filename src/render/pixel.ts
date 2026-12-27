@@ -36,7 +36,8 @@ function pattern(name: string) {
   if (name.endsWith('leaves')) return Pattern.Leaves
   if (/log|planks|wood|barrel/.test(name)) return Pattern.Timber
   if (/brick|tile/.test(name)) return Pattern.Brick
-  if (/stone|dirt|tuff|gravel|sand|slate|ore|basalt/.test(name)) return Pattern.Stone
+  if (/stone|dirt|tuff|gravel|sand|slate|ore|basalt|dispenser|observer|dropper/.test(name))
+    return Pattern.Stone
   return Pattern.Plain
 }
 
@@ -210,7 +211,9 @@ export class PixelArt {
           if (Math.max(a, b, c, d) !== empty) pixels[i] = border
         } else {
           const low = Math.min(a, b, c, d)
-          if (low !== empty && here - low > 1) pixels[i] = mix(pixels[i], plum, strength * 0.85)
+          if (low !== empty && here - low > 1) {
+            pixels[i] = (mix(pixels[i], plum, strength * 0.85) & 0xffffff) | (pixels[i] & 0xff000000)
+          }
         }
       }
   }

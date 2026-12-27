@@ -16,6 +16,7 @@ const empty = new Uint16Array(256)
 export class Tile {
   readonly layers = new Map<number, Layer>()
   readonly heights = new Int32Array(256)
+  translucent?: Uint8Array
   readonly x: number
   readonly z: number
   low = Infinity
@@ -31,6 +32,7 @@ export class Tile {
       if (!entries.some(Boolean)) continue
       let occupied = filled,
         solid = entries[0]?.boxes ? empty : filled
+      if (!indices && entries[0]?.opacity) (this.translucent ??= new Uint8Array(256)).fill(1)
       if (indices) {
         occupied = new Uint16Array(256)
         solid = new Uint16Array(256)
@@ -40,6 +42,7 @@ export class Tile {
           const bit = 1 << (j >> 8)
           occupied[j & 255] |= bit
           if (!m.boxes) solid[j & 255] |= bit
+          else if (m.opacity) (this.translucent ??= new Uint8Array(256))[j & 255] = 1
         }
         this.bytes += indices.byteLength + occupied.byteLength + solid.byteLength
       }

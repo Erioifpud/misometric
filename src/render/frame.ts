@@ -1,9 +1,13 @@
 import type { Box, Material } from './material'
 import { PixelArt } from './pixel'
+import { ordered } from './parts'
+import { over } from './glass'
+import type { Mark } from './faces'
 import type { Tile, Tiles } from './tile'
 import { cos, sin, type View } from './view'
 
 const full: Box = [0, 0, 0, 1, 1, 1]
+const compass = ['south', 'west', 'north', 'east']
 const lightX = [-1, 1, 1, -1],
   lightZ = [1, 1, -1, -1]
 
@@ -28,6 +32,7 @@ export class Frame {
   private readonly left: number
   private readonly right: number
   private readonly art?: PixelArt
+  private deferred?: Map<number, { draw: (i: number, depth: number) => void; i: number }[]>
   readonly width: number
   readonly height: number
   constructor(
@@ -79,6 +84,58 @@ export class Frame {
     }
   }
 
+  private stamp(
+    marks: Mark[] | undefined,
+    depth: number,
+    light: number,
+    x: number,
+    y: number,
+    dx: number,
+    dy: number,
+    ex: number,
+    ey: number,
+  ) {
+    if (!marks) return
+    for (const mark of marks) {
+      this.quad(
+        x + dx * mark.x + ex * mark.y,
+        y + dy * mark.x + ey * mark.y,
+        dx * mark.w,
+        dy * mark.w,
+        ex * mark.h,
+        ey * mark.h,
+        depth,
+        tint(mark.color, light),
+      )
+    }
+  }
+
+  private decorate(block: Material, px: number, py: number, depth: number, light: number) {
+    const { u, c, s, v } = this
+    const { front, back, all, facing } = block.faces!
+    const k = u / 16,
+      turn = v.turn
+    const top = all ?? (facing === 'up' ? front : facing === 'down' ? back : undefined)
+    const left =
+      all ?? (facing === compass[turn] ? front : facing === compass[(turn + 2) % 4] ? back : undefined)
+    const right =
+      all ??
+      (facing === compass[(turn + 3) % 4] ? front : facing === compass[(turn + 1) % 4] ? back : undefined)
+    this.stamp(
+      top,
+      depth,
+      light * 1.055,
+      px - s * u,
+      py - ((1 + c) * u) / 2,
+      (c + s) * k,
+      ((c - s) * k) / 2,
+      (s - c) * k,
+      ((s + c) * k) / 2,
+    )
+    this.stamp(left, depth, light * (block.glow ? 0.95 : this.left), px - u, py - u / 2, k, k / 2, 0, k)
+    this.stamp(right, depth, light * (block.glow ? 0.95 : this.right), px, py, k, -k / 2, 0, k)
+  }
+
   // Orthographic projection has a useful ordering invariant: at equal X'+Z'
   // two distinct columns cannot overlap. Within a column we draw bottom up.
   private box(px: number, py: number, depth: number, box: Box, m: Material, light: number, seed: number) {
@@ -93,9 +150,23 @@ export class Frame {
       right = left + w + d
     const back = py + (rx + rz) * 0.5 + (0.5 - box[4]) * u - (w + d) * 0.25
     const h = (box[4] - box[1]) * u
-    if (!box[7] && (back > height || back + (w + d) * 0.5 + h < 0 || left >= width || right <= 0)) return
     const color = box[6] ?? m.color
-    if (this.art && !box[7]) {
+    if (box[8]) {
+      const [gx, gz] = box[8]
+      const rise = ((gx > 0 ? box[0] : box[3] - 1) * gx + (gz > 0 ? box[2] : box[5] - 1) * gz) * u
+      const ax = (c * gx + s * gz) * w,
+        az = (c * gz - s * gx) * d
+      const x = left + d
+      const y = back - rise + Math.min(0, ax) + Math.min(0, az)
+      const dy = w / 2 - ax,
+        dz = d / 2 - az
+      this.quad(x - d, y + dz, w, dy, 0, h, depth, tint(color, light * this.left))
+      this.quad(x + w, y + dy, -d, dz, 0, h, depth, tint(color, light * this.right))
+      this.quad(x, y, w, dy, -d, dz, depth, tint(color, light * 1.055))
+      return
+    }
+    if (!box[7] && (back > height || back + (w + d) * 0.5 + h < 0 || left >= width || right <= 0)) return
+    if (this.art && !box[7] && !m.opacity) {
       this.art.box(depth, left, back, w, d, h, m, color, light, seed)
       return
     }
@@ -140,6 +211,8 @@ export class Frame {
     const bevel = this.coarse ? 0 : this.v.edge * Math.min(1, Math.max(0, (this.v.unit - 2) / 9))
     const highlight = bevel ? tint(color, light * (1.055 + bevel * 0.14)) : top
     const lip = color !== m.side && !box[6] ? 0.25 * u : 0
+    const glassEdge = m.opacity ? tint(color, light * 1.25) : 0
+    const stroke = this.art ? 1 : Math.max(1, Math.floor(u / 18))
     const end = Math.min(width, Math.ceil(right - 0.5))
     let face = -1,
       side = 0,
@@ -163,13 +236,40 @@ export class Frame {
       for (let y = start, i = y * width + x; y < stop; y++, i += width) {
         if (this.depth[i] > depth) continue
         this.depth[i] = depth
-        pixels[i] =
+        const ink =
           y < mid ? (y === mid - 1 ? highlight : top) : y === mid ? edge : y < mid + lip ? rim : side
+        if (!m.opacity) pixels[i] = ink
+        else {
+          const outline =
+            u >= 5 &&
+            (y + 0.5 - y0 < stroke ||
+              Math.abs(y + 0.5 - y1) < stroke * 0.7 ||
+              y + 0.5 > y1 + h - stroke ||
+              (y >= mid && (t < stroke || Math.abs(t - w) < stroke * 0.55 || right - x - 0.5 < stroke)))
+          const shine =
+            u >= 10 &&
+            y > mid &&
+            y - mid < h * 0.45 &&
+            Math.abs((t % u) + (y - mid) * 0.6 - u * 0.48) < stroke
+          pixels[i] = over(
+            pixels[i],
+            shine ? 0xfff8ffff : outline ? glassEdge : ink,
+            shine || outline ? Math.min(225, m.opacity + 85) : m.opacity,
+          )
+        }
       }
     }
   }
 
   finish() {
+    // Only columns containing translucent blocks need back-to-front ordering.
+    // Draw the entire column bottom-up so opaque parts above glass still win.
+    if (this.deferred) {
+      for (const depth of [...this.deferred.keys()].sort((a, b) => a - b)) {
+        for (const { draw, i } of this.deferred.get(depth)!) draw(i, depth)
+      }
+      this.deferred = undefined
+    }
     this.art?.outline()
   }
 
@@ -196,16 +296,14 @@ export class Frame {
       return layer?.palette[layer.indices?.[(x & 15) + (z & 15) * 16 + (y & 15) * 256] ?? 0]
     }
     const elevation = (x: number, z: number) => near(x, z)?.heights[(x & 15) + (z & 15) * 16] ?? -Infinity
-    for (let i = 0; i < 256; i++) {
-      if (tile.heights[i] < tile.low) continue
+    const drawColumn = (i: number, depth: number) => {
       const x = i & 15,
         z = i >> 4,
         highest = tile.heights[i]
       const px = ox + (stepZ * x - stepX * z) * u
-      const depth = stepX * (tile.x + x - Math.floor(v.x)) + stepZ * (tile.z + z - Math.floor(v.z))
       const center = oy + ((stepX * x + stepZ * z) * u) / 2
       const py = center + (v.y - highest) * u
-      if (px < -u || px >= this.width + u || py > this.height + u) continue
+      if (px < -u || px >= this.width + u || py > this.height + u) return
       const seed = Math.imul(tile.x + x, 374761393) ^ Math.imul(tile.z + z, 668265263)
       const hash = Math.imul(seed ^ (seed >>> 13), 1274126177)
       const noise = 0.967 + (hash >>> 24) * 0.00026
@@ -260,10 +358,24 @@ export class Frame {
           if (block.boxes) {
             const boxes =
               v.unit < 8 && block.distant ? block.distant : (block.connect?.(at, x, y, z) ?? block.boxes)
-            for (const box of boxes) this.box(px, cy, depth, box, block, level, hash + y)
-          } else this.box(px, cy, depth, full, block, level, hash + y)
+            for (const box of ordered(boxes, v.turn)) this.box(px, cy, depth, box, block, level, hash + y)
+          } else {
+            this.box(px, cy, depth, full, block, level, hash + y)
+            if (block.faces && u >= 4) this.decorate(block, px, cy, depth, level)
+          }
         }
       }
+    }
+    const origin = stepX * (tile.x - Math.floor(v.x)) + stepZ * (tile.z - Math.floor(v.z))
+    for (let i = 0; i < 256; i++) {
+      if (tile.heights[i] < tile.low) continue
+      const depth = origin + stepX * (i & 15) + stepZ * (i >> 4)
+      if (tile.translucent?.[i]) {
+        const queue = (this.deferred ??= new Map())
+        let columns = queue.get(depth)
+        if (!columns) queue.set(depth, (columns = []))
+        columns.push({ draw: drawColumn, i })
+      } else drawColumn(i, depth)
     }
   }
 }

@@ -64,12 +64,21 @@ function composite(frame: Frame, rows: Uint8Array, stride: number, offset: numbe
         c = pixels[p + width],
         d = pixels[p + width + 1]
       if (!(a | b | c | d)) continue
-      // The smooth rasterizer has only opaque or empty samples.
-      const count = (a >>> 31) + (b >>> 31) + (c >>> 31) + (d >>> 31)
-      rows[out] = ((a & 255) + (b & 255) + (c & 255) + (d & 255)) / count
-      rows[out + 1] = (((a >> 8) & 255) + ((b >> 8) & 255) + ((c >> 8) & 255) + ((d >> 8) & 255)) / count
-      rows[out + 2] = (((a >> 16) & 255) + ((b >> 16) & 255) + ((c >> 16) & 255) + ((d >> 16) & 255)) / count
-      rows[out + 3] = Math.round((255 * count) / 4)
+      const aa = a >>> 24,
+        ab = b >>> 24,
+        ac = c >>> 24,
+        ad = d >>> 24
+      const sum = aa + ab + ac + ad
+      for (let j = 0; j < 3; j++) {
+        const shift = j * 8
+        rows[out + j] =
+          (((a >>> shift) & 255) * aa +
+            ((b >>> shift) & 255) * ab +
+            ((c >>> shift) & 255) * ac +
+            ((d >>> shift) & 255) * ad) /
+          sum
+      }
+      rows[out + 3] = Math.round(sum / 4)
     }
   }
 }

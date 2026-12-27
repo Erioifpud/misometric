@@ -1,5 +1,10 @@
 import { circuit, facing, torch } from './models'
 import { connections, type Connect } from './connections'
+import { control, finish, piston } from './mechanisms'
+import { markings, type Faces } from './faces'
+import { tracks } from './tracks'
+import { fittings } from './fittings'
+import { panes } from './glass'
 
 // Albedo, not a baked face colour. Shadows and edge treatments are applied in screen space.
 const colors: Record<string, number> = {
@@ -74,6 +79,13 @@ const colors: Record<string, number> = {
   amethyst_block: 0xa878d4,
   moss_carpet: 0x8dbb56,
   glass: 0xb9e0eb,
+  tinted_glass: 0x5e587a,
+  slime_block: 0x79db53,
+  honey_block: 0xffac23,
+  target: 0xf7e4cf,
+  dispenser: 0x93959d,
+  dropper: 0x93959d,
+  observer: 0x93959d,
 }
 const dyes: Record<string, number> = {
   white: 0xf5f4ee,
@@ -155,7 +167,56 @@ export function material(state: string): Material | undefined {
   let distant: Box[] | undefined
   let connect: Connect | undefined
   let ports = 0
-  if (name.endsWith('_slab') && !state.includes('type=double')) {
+  let faces: Faces | undefined
+  let opacity: number | undefined
+  let glow = /lantern|glowstone|lava|torch|light$/.test(name) && !state.includes('lit=false')
+  if (name.endsWith('_pressure_plate') || name.endsWith('_button') || name === 'lever') {
+    color = finish(name, color)
+    boxes = control(name, state)
+  } else if (
+    name === 'redstone_lamp' ||
+    name === 'target' ||
+    name === 'observer' ||
+    name === 'dispenser' ||
+    name === 'dropper'
+  ) {
+    if (name === 'redstone_lamp') {
+      glow = state.includes('lit=true')
+      color = glow ? 0xb45922 : 0x4a3031
+    }
+    faces = markings(name, state)
+  } else if (
+    name === 'piston' ||
+    name === 'sticky_piston' ||
+    name === 'piston_head' ||
+    name === 'moving_piston'
+  ) {
+    boxes = piston(name, state)
+  } else if (name === 'tripwire' || name === 'tripwire_hook' || name === 'rail' || name.endsWith('_rail')) {
+    ;({ boxes, connect, distant } = tracks(name, state))
+  } else if (name.endsWith('_door') || name.endsWith('_trapdoor') || name.endsWith('cauldron')) {
+    color = finish(name, color)
+    ;({ boxes, connect, distant } = fittings(name, state, color))
+    glow = false
+  } else if (
+    name === 'slime_block' ||
+    name === 'honey_block' ||
+    name.endsWith('glass') ||
+    name.endsWith('glass_pane')
+  ) {
+    opacity =
+      name === 'slime_block'
+        ? 130
+        : name === 'honey_block'
+          ? 154
+          : name === 'tinted_glass'
+            ? 145
+            : name.includes('stained')
+              ? 98
+              : 56
+    if (name.endsWith('glass_pane')) ({ boxes, connect } = panes(state))
+    else boxes = [[0, 0, 0, 1, 1, 1]]
+  } else if (name.endsWith('_slab') && !state.includes('type=double')) {
     const b = state.includes('type=top') ? 0.5 : 0
     boxes = [[0, b, 0, 1, b + 0.5, 1]]
   } else if (name.endsWith('_stairs')) {
@@ -180,13 +241,13 @@ export function material(state: string): Material | undefined {
     const wire = name === 'redstone_wire'
     if (wire) color = state.includes('power=0') ? 0x8b3431 : 0xe44030
     ;({ boxes, connect } = connections(state, wire))
-  } else if (/carpet|^snow$|lily_pad|wire|rail|pressure_plate/.test(name)) {
+  } else if (/carpet|^snow$|lily_pad/.test(name)) {
     boxes = [[0, 0, 0, 1, Number(state.match(/layers=(\d)/)?.[1] ?? 1) / 8, 1]]
   } else if (name.endsWith('torch')) {
     boxes = torch(state, name)
   } else if (/^lantern$|end_rod|candle/.test(name)) {
     boxes = [[0.27, 0, 0.27, 0.73, 0.72, 0.73]]
-  } else if (/_wall$|glass_pane|iron_bars/.test(name)) {
+  } else if (/_wall$|iron_bars/.test(name)) {
     boxes = [[0.32, 0, 0.32, 0.68, 1, 0.68]]
     for (const v of [0.25, 0.71]) {
       if (!state.includes('west=false') || !state.includes('east=false'))
@@ -217,16 +278,20 @@ export function material(state: string): Material | undefined {
   if (
     /^(?:redstone_(?:wire|(?:wall_)?torch|block)|lever|tripwire_hook|daylight_detector|target)$/.test(name) ||
     /_button$|pressure_plate$/.test(name)
-  ) ports = 15
+  )
+    ports = 15
   const block = {
     name,
+    state,
+    opacity,
+    faces,
     color,
     side: /^(grass_block|dirt_path|podzol)$/.test(name) ? colors.dirt : color,
     boxes,
     distant,
     connect,
     ports,
-    glow: /lantern|glowstone|lava|torch|light$/.test(name) && !state.includes('lit=false'),
+    glow,
   }
   cache.set(state, block)
   return block
