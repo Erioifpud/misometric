@@ -1,0 +1,109 @@
+import { crc32, inflateSync } from 'node:zlib'
+import { expect, it } from 'vitest'
+import { Builder } from '../blueprint/builder'
+import { Frame } from './frame'
+import { defaults } from './view'
+import { Tile } from './tile'
+import { blueprintPng } from './export'
+
+async function decode(blob: Blob) {
+  const png = Buffer.from(await blob.arrayBuffer())
+  expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+  const width = png.readUInt32BE(16),
+    height = png.readUInt32BE(20)
+  const parts = []
+  for (let i = 8; i < png.length;) {
+    const end = i + 8 + png.readUInt32BE(i)
+    expect(crc32(png.subarray(i + 4, end))).toBe(png.readUInt32BE(end))
+    if (png.toString('ascii', i + 4, i + 8) === 'IDAT') parts.push(png.subarray(i + 8, end))
+    i = end + 4
+  }
+  const data = inflateSync(Buffer.concat(parts))
+  const stride = width * 4 + 1
+  expect(data.length).toBe(height * stride)
+  const pixels = Buffer.alloc(width * height * 4)
+  for (let i = 0; i < height; i++) {
+    if (data[i * stride] !== 0) throw new Error('unexpected PNG row filter')
+    data.copy(pixels, i * width * 4, i * stride + 1, (i + 1) * stride)
+  }
+  return { width, height, pixels }
+}
+
+const view = { ...defaults, x: 410, y: -90, z: 506, cut: -90, width: 128, height: 64, unit: 2, pixel: true }
+
+it('各方向的全貌拼接与单帧逐像素一致，不受视口、空白选区与剖切影响', async () => {
+  const builder = new Builder()
+  builder.region({ x: -50, y: -30, z: -40 }, { x: 100, y: 60, z: 80 })
+  for (let x = -17; x <= 16; x++)
+    for (let z = -8; z <= 10; z++) {
+      builder.set(x, -3, z, 'minecraft:grass_block')
+      builder.set(
+        x,
+        1,
+        z,
+        x === -17 || z === -8 || z === 10 || x === 16 ? 'minecraft:stone_bricks' : 'minecraft:redstone_wire',
+      )
+      if (x === 2 && z === 2) builder.set(x, 1, z, 'minecraft:redstone_wall_torch[facing=north]')
+    }
+  const scene = builder.scene('跨区块', '蓝图')
+  const tiles = new Map<string, Tile>()
+  for (const ref of scene.chunks)
+    tiles.set(`${ref.x},${ref.z}`, new Tile(ref, await scene.load(ref), Infinity))
+  for (let turn = 0; turn < 4; turn++) {
+    const progress: number[] = []
+    const blob = await blueprintPng(scene, { ...view, turn }, new AbortController().signal, (p) =>
+      progress.push(p),
+    )
+    expect(progress[0]).toBe(0)
+    expect(progress.at(-1)).toBe(100)
+    expect(progress.every((p, i) => !i || p > progress[i - 1])).toBe(true)
+    const { width, height, pixels } = await decode(blob)
+    expect([width, height]).toEqual([914, 570])
+    const frame = new Frame(
+      { ...defaults, pixel: true, x: -0.5, y: -1, z: 1, width, height, unit: 16, turn },
+      false,
+      1,
+    )
+    for (const tile of tiles.values()) frame.draw(tile, tiles)
+    frame.finish()
+    expect(pixels.equals(Buffer.from(frame.pixels.buffer))).toBe(true)
+  }
+})
+
+it.each([false, true])('单方块宽 32 px，四边恰好各留 32 px 透明空间，像素模式 %s', async (pixel) => {
+  const builder = new Builder()
+  builder.region({ x: -32, y: 11, z: -93 }, { x: 1, y: 1, z: 1 })
+  builder.set(-32, 11, -93, 'minecraft:diamond_block')
+  const blob = await blueprintPng(
+    builder.scene('方块', '蓝图'),
+    { ...view, pixel },
+    new AbortController().signal,
+    () => {},
+  )
+  const { width, height, pixels } = await decode(blob)
+  let minX = width,
+    minY = height,
+    maxX = -1,
+    maxY = -1
+  for (let i = 0; i < width * height; i++) {
+    if (!pixels[4 * i + 3]) continue
+    minX = Math.min(minX, i % width)
+    maxX = Math.max(maxX, i % width)
+    minY = Math.min(minY, Math.floor(i / width))
+    maxY = Math.max(maxY, Math.floor(i / width))
+  }
+  expect([minX, minY, width - 1 - maxX, height - 1 - maxY]).toEqual([32, 32, 32, 32])
+  expect(width).toBe(pixel ? 98 : 96)
+})
+
+it('取消时终止拼接，不生成部分 PNG', async () => {
+  const builder = new Builder()
+  const region = builder.region({ x: 0, y: 0, z: 0 }, { x: 40, y: 1, z: 5 })
+  builder.fill(region, () => 'minecraft:stone')
+  const abort = new AbortController()
+  await expect(
+    blueprintPng(builder.scene('桥', '蓝图'), view, abort.signal, (p) => {
+      if (p > 10) abort.abort()
+    }),
+  ).rejects.toMatchObject({ name: 'AbortError' })
+})

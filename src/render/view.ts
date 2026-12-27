@@ -20,6 +20,7 @@ export type Info = Pick<Scene, 'name' | 'format' | 'bounds'> & {
   bottom: number
   top: number
 }
+export const recommendedUnit = 16
 export const directions = ['东南', '西南', '西北', '东北']
 export const defaults = { turn: 0, cut: Infinity, shade: 0.84, edge: 0.32, sun: 0, pixel: false }
 export const cos = [1, 0, -1, 0],
