@@ -7,9 +7,13 @@ export type Request =
   | { type: 'select'; index: number }
   | { type: 'export'; id: number; view: View }
   | { type: 'cancelExport' }
+  | { type: 'compose'; view: View; serial: number }
+  | { type: 'cancelCompose' }
   | { type: 'view'; view: View; coarse: boolean; ratio: number; serial: number }
 
 export type Reply =
+  | { type: 'composed'; serial: number; view: View }
+  | { type: 'composeError'; serial: number; message: string }
   | { type: 'exportProgress'; id: number; percent: number }
   | { type: 'exportDone'; id: number; blob: Blob }
   | { type: 'exportError'; id: number; message: string }

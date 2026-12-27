@@ -33,6 +33,7 @@ let generation = 0
 let queued: Extract<Request, { type: 'view' }> | undefined
 let busy = false
 let exporting: AbortController | undefined
+let composing: number | undefined
 
 async function exportScene(id: number, view: View) {
   const task = new AbortController()
@@ -95,6 +96,20 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
       await exportScene(data.id, data.view)
     } else if (data.type === 'cancelExport') {
       exporting?.abort()
+    } else if (data.type === 'compose') {
+      const source = landscape!
+      const serial = (composing = data.serial)
+      const cancelled = () => serial !== composing || landscape !== source
+      try {
+        const view = await source.compose(data.view, cancelled)
+        if (view && !cancelled()) send({ type: 'composed', serial, view })
+      } catch (error) {
+        if (!cancelled()) send({ type: 'composeError', serial, message: message(error) })
+      } finally {
+        if (composing === serial) composing = undefined
+      }
+    } else if (data.type === 'cancelCompose') {
+      composing = undefined
     } else if (data.type === 'view') {
       queued = data
       await paint()

@@ -1,7 +1,7 @@
 import ViewerWorker from './worker?worker&inline'
 import type { InputFile } from './domain'
 import type { Reply, Request } from './protocol'
-import { cos, defaults, fit, recommendedUnit, shift, sin, type View } from './render/view'
+import { cos, defaults, fit, maxUnit, recommendedUnit, shift, sin, type View } from './render/view'
 
 export type SceneInfo = Extract<Reply, { type: 'ready' }>
 export interface Status {
@@ -11,6 +11,8 @@ export interface Status {
   progress: string
   error: string
   canCapture: boolean
+  composing?: boolean
+  canUndo?: boolean
   exportPercent?: number
 }
 const initial: View = { ...defaults, width: innerWidth, height: innerHeight, x: 0, y: 0, z: 0, unit: 8 }
@@ -31,6 +33,7 @@ export class Viewer {
   private last = -Infinity
   private fine = false
   private fitted = true
+  private previous?: { view: View; fitted: boolean }
   private fileTicket = 0
   private exportId = 0
   private job?: PromiseWithResolvers<Blob>
@@ -55,6 +58,7 @@ export class Viewer {
     try {
       const files = input ? await input : []
       if (ticket !== this.fileTicket || (input && !files.length)) return
+      this.cancelComposition()
       this.opening?.terminate()
       this.publish({ progress: '正在读取场景…', error: '' })
       const worker = (this.opening = new ViewerWorker())
@@ -86,6 +90,17 @@ export class Viewer {
           else this.job.reject(new Error(data.message))
           this.job = undefined
           this.publish({ exportPercent: undefined })
+        } else if (data.type === 'composeError' || data.type === 'composed') {
+          if (!this.status.composing || data.serial !== this.serial || worker !== this.worker) return
+          if (data.type === 'composeError') {
+            this.publish({ composing: false, error: data.message })
+            return
+          }
+          this.previous ??= { view: this.view, fitted: this.fitted }
+          this.view = data.view
+          this.fitted = false
+          this.publish({ composing: false, canUndo: true, canCapture: false })
+          this.refresh()
         } else if (data.type === 'error') this.fail(worker, data.message)
         else if (data.type === 'ready') {
           this.cancelExport()
@@ -94,7 +109,8 @@ export class Viewer {
             this.worker = worker
             this.opening = undefined
           }
-          this.publish({ scene: data, error: data.warning || '' })
+          this.previous = undefined
+          this.publish({ scene: data, error: data.warning || '', composing: false, canUndo: false })
           this.view.cut = Infinity
           this.reset()
         } else if (data.serial === this.serial && worker === this.worker) {
@@ -133,7 +149,7 @@ export class Viewer {
       worker.terminate()
       this.opening = undefined
     }
-    this.publish({ error, progress: '' })
+    this.publish({ error, progress: '', composing: false })
   }
 
   exportBlueprint() {
@@ -153,8 +169,31 @@ export class Viewer {
   }
 
   select(index: number) {
+    this.cancelComposition()
     this.publish({ progress: '切换场景…', error: '' })
     this.worker?.postMessage({ type: 'select', index } satisfies Request)
+  }
+
+  compose() {
+    if (!this.status.canCapture || this.status.composing || this.status.progress || this.job) return
+    this.publish({ composing: true, error: '' })
+    this.worker!.postMessage({ type: 'compose', view: this.view, serial: ++this.serial } satisfies Request)
+  }
+
+  cancelComposition() {
+    if (!this.status.composing) return
+    this.worker?.postMessage({ type: 'cancelCompose' } satisfies Request)
+    this.publish({ composing: false })
+  }
+
+  undoComposition() {
+    if (!this.previous) return
+    const { width, height } = this.view
+    this.view = { ...this.previous.view, width, height }
+    this.fitted = this.previous.fitted
+    this.previous = undefined
+    this.publish({ canUndo: false })
+    this.refresh()
   }
 
   private draw(coarse: boolean) {
@@ -184,6 +223,7 @@ export class Viewer {
   }
 
   private refresh(interacting = false) {
+    this.cancelComposition()
     clearTimeout(this.timer)
     cancelAnimationFrame(this.raf)
     this.fine = false
@@ -213,7 +253,7 @@ export class Viewer {
 
   zoom(factor: number, px = innerWidth / 2, py = innerHeight / 2) {
     const v = this.view
-    const unit = Math.min(72, Math.max(Math.min(0.06, this.unit, v.unit), v.unit * factor))
+    const unit = Math.min(maxUnit, Math.max(Math.min(0.06, this.unit, v.unit), v.unit * factor))
     const scale = 1 - v.unit / unit
     shift(v, (px - v.width / 2) * scale, (py - v.height / 2) * scale)
     v.unit = unit
@@ -261,6 +301,7 @@ export class Viewer {
   }
 
   dismiss() {
+    this.cancelComposition()
     this.publish({ error: '' })
   }
   close() {

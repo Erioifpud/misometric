@@ -20,6 +20,8 @@ import {
   RotateCw,
   Scan,
   SlidersHorizontal,
+  Sparkles,
+  Undo2,
   Square,
   SunMedium,
   Trees,
@@ -88,6 +90,12 @@ function App() {
         case 'escape':
           setMenu('')
           engine.dismiss()
+          break
+        case 'a':
+          if (!e.repeat) {
+            setMenu('')
+            engine.compose()
+          }
           break
         case 'q':
           engine.turn(-1)
@@ -275,7 +283,7 @@ function App() {
             className="square"
             title="导出透明 PNG"
             aria-label="导出透明 PNG"
-            disabled={!status.canCapture}
+            disabled={!status.canCapture || status.composing}
             onClick={() => void capture(false)}
           >
             <Camera />
@@ -285,7 +293,7 @@ function App() {
               className="square full-export"
               aria-label="导出蓝图全貌"
               title={`导出蓝图全貌 PNG · 方块宽 ${recommendedUnit * 2} px · 全部高度 · 透明留白`}
-              disabled={exportPercent !== undefined}
+              disabled={exportPercent !== undefined || status.composing}
               onClick={() => void capture(true)}
             >
               <ImageDown />
@@ -442,7 +450,12 @@ function App() {
         </div>
       </header>
       <aside>
-        {exportPercent !== undefined ? (
+        {status.composing ? (
+          <div className="toast exporting" role="status">
+            <LoaderCircle className="loading" /> 正在分析构图和光照
+            <button onClick={() => viewer.current?.cancelComposition()}>取消</button>
+          </div>
+        ) : exportPercent !== undefined ? (
           <div className="toast exporting">
             <ImageDown />
             <div>
@@ -514,6 +527,38 @@ function App() {
         <button title="适应窗口 (F)" onClick={() => viewer.current?.reset(true)}>
           <Scan />
         </button>
+        <i className="divider" />
+        <button
+          className="compose"
+          aria-label="一键出片"
+          title={`一键出片 (A) · 自动选择${info?.bounds ? '主体' : '中心附近建筑'}的角度、缩放和光照`}
+          disabled={!status.canCapture || status.composing || !!progress || exportPercent !== undefined}
+          onClick={() => viewer.current?.compose()}
+        >
+          <Sparkles />
+          {!status.canUndo && <span>一键出片</span>}
+        </button>
+        {status.canUndo && (
+          <>
+            <button
+              title="撤销一键出片"
+              aria-label="撤销一键出片"
+              onClick={() => viewer.current?.undoComposition()}
+            >
+              <Undo2 />
+            </button>
+            <button
+              className="compose"
+              title="保存当前构图为透明 PNG"
+              aria-label="保存成片"
+              disabled={!status.canCapture || status.composing}
+              onClick={() => void capture(false)}
+            >
+              <ImageDown />
+              <span>保存成片</span>
+            </button>
+          </>
+        )}
       </nav>
       <Axis turn={view.turn} />
       {drop && (
