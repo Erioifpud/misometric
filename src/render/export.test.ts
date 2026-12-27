@@ -44,6 +44,7 @@ it('各方向的全貌拼接与单帧逐像素一致，不受视口、空白选�
         x === -17 || z === -8 || z === 10 || x === 16 ? 'minecraft:stone_bricks' : 'minecraft:redstone_wire',
       )
       if (x === 2 && z === 2) builder.set(x, 1, z, 'minecraft:redstone_wall_torch[facing=north]')
+      if (x === 1) builder.set(x, 0, z, 'minecraft:glass')
     }
   const scene = builder.scene('跨区块', '蓝图')
   const tiles = new Map<string, Tile>()
@@ -94,6 +95,56 @@ it.each([false, true])('单方块宽 32 px，四边恰好各留 32 px 透明空�
   }
   expect([minX, minY, width - 1 - maxX, height - 1 - maxY]).toEqual([32, 32, 32, 32])
   expect(width).toBe(pixel ? 98 : 96)
+})
+
+it.each([true, false])('玻璃、黏液和蜂蜜的本色与透明度保留到 PNG；像素风格 %s', async (pixel) => {
+  for (const name of ['glass', 'red_stained_glass', 'honey_block', 'slime_block']) {
+    const builder = new Builder()
+    builder.region({ x: 0, y: 0, z: 0 }, { x: 1, y: 1, z: 1 })
+    builder.set(0, 0, 0, `minecraft:${name}`)
+    const blob = await blueprintPng(
+      builder.scene('透明', '结构'),
+      { ...view, pixel },
+      new AbortController().signal,
+      () => {},
+    )
+    const { width, height, pixels } = await decode(blob)
+    const i = ((height / 2 - 8) * width + width / 2) * 4
+    const [r, g, b, a] = pixels.subarray(i, i + 4)
+    expect(a).toBeGreaterThan(0)
+    expect(a).toBeLessThan(255)
+    if (name === 'glass') expect(b).toBeGreaterThan(r)
+    if (name === 'slime_block') expect(g).toBeGreaterThan(r)
+    if (name === 'honey_block') expect(r > g && g > b).toBe(true)
+    if (name === 'red_stained_glass') expect(r).toBeGreaterThan(g * 2)
+  }
+})
+
+it('跨区块两层玻璃按远近叠色，能看见后方红石灯，绘制顺序不影响结果', async () => {
+  const project = async (lit: boolean, reverse: boolean) => {
+    const builder = new Builder()
+    builder.region({ x: -1, y: -1, z: -1 }, { x: 3, y: 3, z: 3 })
+    builder.set(-1, -1, -1, `minecraft:redstone_lamp[lit=${lit}]`)
+    builder.set(0, 0, 0, 'minecraft:blue_stained_glass')
+    builder.set(1, 1, 1, 'minecraft:glass')
+    const scene = builder.scene('透光', '结构')
+    const tiles = new Map<string, Tile>()
+    for (const ref of scene.chunks)
+      tiles.set(`${ref.x},${ref.z}`, new Tile(ref, await scene.load(ref), Infinity))
+    const frame = new Frame({ ...defaults, width: 96, height: 96, x: 0, y: 0, z: 0, unit: 32 }, false, 1)
+    const order = Array.from(tiles.values())
+    if (reverse) order.reverse()
+    for (const tile of order) frame.draw(tile, tiles)
+    frame.finish()
+    return frame.pixels
+  }
+  const lit = await project(true, false),
+    reversed = await project(true, true),
+    dark = await project(false, false)
+  expect(lit.every((p, i) => p === reversed[i])).toBe(true)
+  const i = 32 * 96 + 48
+  expect(lit[i] >>> 24).toBe(255)
+  expect((lit[i] & 255) - (dark[i] & 255)).toBeGreaterThan(30)
 })
 
 it('取消时终止拼接，不生成部分 PNG', async () => {
