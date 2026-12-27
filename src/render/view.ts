@@ -1,4 +1,5 @@
 import type { ChunkRef, Point, Scene } from '../domain'
+import { balanced, type Graphics } from './graphics'
 
 export interface View extends Point {
   width: number
@@ -10,6 +11,7 @@ export interface View extends Point {
   pixel: boolean
   edge: number
   sun: number
+  graphics: Graphics
 }
 export type Info = Pick<Scene, 'name' | 'format' | 'bounds'> & {
   center: Point
@@ -25,7 +27,15 @@ export const maxUnit = 160
 export const lightX = [-1, 1, 1, -1],
   lightZ = [1, 1, -1, -1]
 export const directions = ['东南', '西南', '西北', '东北']
-export const defaults = { turn: 0, cut: Infinity, shade: 0.84, edge: 0.32, sun: 0, pixel: false }
+export const defaults = {
+  turn: 0,
+  cut: Infinity,
+  shade: 0.84,
+  edge: 0.32,
+  sun: 0,
+  pixel: false,
+  graphics: balanced,
+}
 export const cos = [1, 0, -1, 0],
   sin = [0, 1, 0, -1]
 

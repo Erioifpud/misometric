@@ -117,6 +117,8 @@ export class PixelArt {
     color: number,
     light: number,
     seed: number,
+    reflection: number,
+    reflectivity: number,
   ) {
     const { pixels, width, height } = this.frame
     const depths = this.depths
@@ -133,6 +135,7 @@ export class PixelArt {
     const trim = !this.coarse && this.stroke > 0 && Math.min(w, d) >= 5 && h >= 3
     const grass = m.color !== m.side
     const kind = p.pattern
+    const top = reflectivity ? mix(p.top, pigment(reflection), reflectivity) : p.top
     for (let x = Math.max(0, Math.ceil(left - 0.5)); x < end; x++) {
       const t = x + 0.5 - left
       const y0 = Math.ceil(back + Math.abs(t - d) * 0.5 - 0.5)
@@ -154,7 +157,7 @@ export class PixelArt {
         const grain = (a * 31 + b * 73 + seed) & 127
         let ink
         if (v < 0) {
-          ink = p.top
+          ink = top
           if (trim && y - y0 < strokeWidth) ink = p.seam
           else if (trim && v >= -strokeWidth) ink = p.bevel
           else if (textured) {

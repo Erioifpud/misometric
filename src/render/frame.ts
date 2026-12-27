@@ -4,7 +4,8 @@ import { ordered } from './parts'
 import { over } from './glass'
 import type { Mark } from './faces'
 import type { Tile, Tiles } from './tile'
-import { cos, sin, lightX, lightZ, type View } from './view'
+import { cos, sin, type View } from './view'
+import { Lighting } from './lighting'
 
 const full: Box = [0, 0, 0, 1, 1, 1]
 const compass = ['south', 'west', 'north', 'east']
@@ -37,9 +38,12 @@ export class Frame {
     private v: View,
     private coarse: boolean,
     ratio: number,
+    width = Math.ceil(v.width * ratio),
+    height = Math.ceil(v.height * ratio),
+    private centerY = height / 2,
   ) {
-    this.width = Math.ceil(v.width * ratio)
-    this.height = Math.ceil(v.height * ratio)
+    this.width = width
+    this.height = height
     this.u = v.unit * ratio
     this.pixels = new Uint32Array(this.width * this.height)
     this.depth = new Int32Array(this.pixels.length).fill(-2147483648)
@@ -137,7 +141,16 @@ export class Frame {
 
   // Orthographic projection has a useful ordering invariant: at equal X'+Z'
   // two distinct columns cannot overlap. Within a column we draw bottom up.
-  private box(px: number, py: number, depth: number, box: Box, m: Material, light: number, seed: number) {
+  private box(
+    px: number,
+    py: number,
+    depth: number,
+    box: Box,
+    m: Material,
+    light: number,
+    seed: number,
+    reflection: number,
+  ) {
     const { u, c, s, width, height, pixels } = this
     const a = (box[0] + box[3] - 1) * 0.5,
       b = (box[2] + box[5] - 1) * 0.5
@@ -165,11 +178,13 @@ export class Frame {
       return
     }
     if (!box[7] && (back > height || back + (w + d) * 0.5 + h < 0 || left >= width || right <= 0)) return
+    const reflected = reflection < 0 ? 0 : this.v.graphics.reflectivity
     if (this.art && !box[7] && !m.opacity) {
-      this.art.box(depth, left, back, w, d, h, m, color, light, seed)
+      this.art.box(depth, left, back, w, d, h, m, color, light, seed, reflection, reflected)
       return
     }
-    const top = tint(color, light * 1.055)
+    let top = tint(color, light * 1.055)
+    if (reflected) top = over(top, tint(reflection, 1), Math.round(reflected * 255))
     if (box[7]) {
       // Project a rotated square section perpendicular to the shaft. Both
       // visible sides share the same long edge, from the flame to the wall.
@@ -208,7 +223,7 @@ export class Frame {
       return
     }
     const bevel = this.coarse ? 0 : this.v.edge * Math.min(1, Math.max(0, (this.v.unit - 2) / 9))
-    const highlight = bevel ? tint(color, light * (1.055 + bevel * 0.14)) : top
+    const highlight = bevel && !reflected ? tint(color, light * (1.055 + bevel * 0.14)) : top
     const lip = color !== m.side && !box[6] ? 0.25 * u : 0
     const glassEdge = m.opacity ? tint(color, light * 1.25) : 0
     const stroke = this.art ? 1 : Math.max(1, Math.floor(u / 18))
@@ -277,7 +292,7 @@ export class Frame {
     const dx = tile.x - v.x,
       dz = tile.z - v.z
     let ox = this.width / 2 + ((c + s) * dx + (s - c) * dz) * u
-    let oy = this.height / 2 + (((c - s) * dx + (s + c) * dz) * u) / 2
+    let oy = this.centerY + (((c - s) * dx + (s + c) * dz) * u) / 2
     if (this.art && u % 2 === 0) {
       ox = Math.round(ox)
       oy = Math.round(oy + v.y * u) - v.y * u
@@ -291,10 +306,16 @@ export class Frame {
       for (let x = -1; x <= 1; x++) neighbors.push(tiles.get(`${tx + x},${tz + z}`))
     const near = (x: number, z: number) => neighbors[4 + (x >> 4) + 3 * (z >> 4)]
     const at = (x: number, y: number, z: number) => {
+      if (y > v.cut) return
       const layer = near(x, z)?.layers.get(Math.floor(y / 16))
       return layer?.palette[layer.indices?.[(x & 15) + (z & 15) * 16 + (y & 15) * 256] ?? 0]
     }
     const elevation = (x: number, z: number) => near(x, z)?.heights[(x & 15) + (z & 15) * 16] ?? -Infinity
+    const lighting = new Lighting(v, this.coarse, at, elevation)
+    const reflect =
+      v.graphics.reflections !== 'off' &&
+      v.graphics.reflectivity > 0 &&
+      (!this.coarse || v.graphics.liveReflections)
     const drawColumn = (i: number, depth: number) => {
       const x = i & 15,
         z = i >> 4,
@@ -306,25 +327,7 @@ export class Frame {
       const seed = Math.imul(tile.x + x, 374761393) ^ Math.imul(tile.z + z, 668265263)
       const hash = Math.imul(seed ^ (seed >>> 13), 1274126177)
       const noise = 0.967 + (hash >>> 24) * 0.00026
-      let light = noise
-      if (v.shade && !this.coarse) {
-        const ax = lightX[v.sun],
-          az = lightZ[v.sun]
-        let shadow = 0
-        for (let k = 1; k <= 8; k++) {
-          const delta = elevation(x + k * ax, z + k * az) - highest - k
-          if (delta >= 0) {
-            shadow = (1 - k * 0.064) * 0.35
-            break
-          }
-        }
-        const ambient =
-          Number(elevation(x + 1, z) > highest) +
-          Number(elevation(x - 1, z) > highest) +
-          Number(elevation(x, z + 1) > highest) +
-          Number(elevation(x, z - 1) > highest)
-        light *= 1 - v.shade * (shadow + 0.052 * ambient)
-      }
+      const light = this.coarse ? noise : noise * lighting.factor(x, highest, z)
       const ix = ((x + stepX) & 15) + z * 16,
         iz = x + ((z + stepZ) & 15) * 16
       const nx = near(x + stepX, z),
@@ -353,13 +356,16 @@ export class Frame {
             ? 1.1
             : y === highest
               ? light
-              : noise * (1 - v.shade * Math.min(0.27, (highest - y) * 0.04))
+              : noise *
+                (1 - (v.graphics.shadows === 'off' ? 0 : v.shade) * Math.min(0.27, (highest - y) * 0.04))
+          const reflection = reflect && y === highest ? lighting.reflection(block, x, y, z) : -1
           if (block.boxes) {
             const boxes =
               v.unit < 8 && block.distant ? block.distant : (block.connect?.(at, x, y, z) ?? block.boxes)
-            for (const box of ordered(boxes, v.turn)) this.box(px, cy, depth, box, block, level, hash + y)
+            for (const box of ordered(boxes, v.turn))
+              this.box(px, cy, depth, box, block, level, hash + y, reflection)
           } else {
-            this.box(px, cy, depth, full, block, level, hash + y)
+            this.box(px, cy, depth, full, block, level, hash + y, reflection)
             if (block.faces && u >= 4) this.decorate(block, px, cy, depth, level)
           }
         }
