@@ -1,0 +1,180 @@
+import type { Box, Material } from './material'
+import type { Tile, Tiles } from './tile'
+import { cos, sin, type View } from './view'
+
+const full: Box = [0, 0, 0, 1, 1, 1]
+const lightX = [-1, 1, 1, -1],
+  lightZ = [1, 1, -1, -1]
+
+// ImageData stores R,G,B,A bytes. Tint shadowed faces towards cool skylight
+// instead of multiplying everything down towards black.
+function tint(color: number, k: number) {
+  const sky = Math.max(0, 1 - k)
+  return (
+    0xff000000 |
+    Math.min(255, (color >> 16) * k + sky * 15) |
+    (Math.min(255, ((color >> 8) & 255) * k + sky * 29) << 8) |
+    (Math.min(255, (color & 255) * k + sky * 52) << 16)
+  )
+}
+
+export class Frame {
+  readonly pixels: Uint32Array<ArrayBuffer>
+  private readonly depth: Int32Array
+  private readonly u: number
+  private readonly c: number
+  private readonly s: number
+  private readonly left: number
+  private readonly right: number
+  readonly width: number
+  readonly height: number
+  constructor(
+    private v: View,
+    private coarse: boolean,
+    ratio: number,
+  ) {
+    this.width = Math.ceil(v.width * ratio)
+    this.height = Math.ceil(v.height * ratio)
+    this.u = v.unit * ratio
+    this.pixels = new Uint32Array(this.width * this.height)
+    this.depth = new Int32Array(this.pixels.length).fill(-2147483648)
+    this.c = cos[v.turn]
+    this.s = sin[v.turn]
+    const light = (v.sun - v.turn + 4) % 4
+    this.left = [0.88, 0.81, 0.63, 0.68][light]
+    this.right = [0.62, 0.86, 0.91, 0.71][light]
+  }
+
+  // Orthographic projection has a useful ordering invariant: at equal X'+Z'
+  // two distinct columns cannot overlap. Within a column we draw bottom up.
+  private box(px: number, py: number, depth: number, box: Box, m: Material, light: number) {
+    const { u, c, s, width, height, pixels } = this
+    const a = (box[0] + box[3] - 1) * 0.5,
+      b = (box[2] + box[5] - 1) * 0.5
+    const rx = (a * c + b * s) * u,
+      rz = (b * c - a * s) * u
+    const w = (c ? box[3] - box[0] : box[5] - box[2]) * u
+    const d = (c ? box[5] - box[2] : box[3] - box[0]) * u
+    const left = px + rx - rz - (w + d) * 0.5,
+      right = left + w + d
+    const back = py + (rx + rz) * 0.5 + (0.5 - box[4]) * u - (w + d) * 0.25
+    const h = (box[4] - box[1]) * u
+    if (back > height || back + (w + d) * 0.5 + h < 0 || left >= width || right <= 0) return
+    const color = box[6] ?? m.color
+    const top = tint(color, light * 1.055)
+    const bevel = this.coarse ? 0 : this.v.edge * Math.min(1, Math.max(0, (this.v.unit - 2) / 9))
+    const highlight = bevel ? tint(color, light * (1.055 + bevel * 0.14)) : top
+    const lip = color !== m.side && !box[6] ? 0.25 * u : 0
+    const end = Math.min(width, Math.ceil(right - 0.5))
+    let face = -1,
+      side = 0,
+      rim = 0,
+      edge = 0
+    for (let x = Math.max(0, Math.ceil(left - 0.5)); x < end; x++) {
+      const t = x + 0.5 - left
+      const y0 = back + Math.abs(t - d) * 0.5
+      const y1 = back + (w + d - Math.abs(t - w)) * 0.5
+      const start = Math.max(0, Math.ceil(y0 - 0.5)),
+        mid = Math.ceil(y1 - 0.5)
+      const stop = Math.min(height, Math.ceil(y1 + h - 0.5))
+      const normal = t < w ? this.left : this.right
+      if (face !== normal) {
+        face = normal
+        const sideLight = light * (m.glow ? 0.95 : normal)
+        side = tint(box[6] ?? m.side, sideLight)
+        rim = lip ? tint(color, sideLight) : side
+        edge = bevel ? tint(lip ? color : (box[6] ?? m.side), sideLight * (1 - bevel * 0.26)) : rim
+      }
+      for (let y = start, i = y * width + x; y < stop; y++, i += width) {
+        if (this.depth[i] > depth) continue
+        this.depth[i] = depth
+        pixels[i] =
+          y < mid ? (y === mid - 1 ? highlight : top) : y === mid ? edge : y < mid + lip ? rim : side
+      }
+    }
+  }
+
+  draw(tile: Tile, tiles: Tiles) {
+    const { v, u, c, s } = this
+    const dx = tile.x - v.x,
+      dz = tile.z - v.z
+    const ox = this.width / 2 + ((c + s) * dx + (s - c) * dz) * u
+    const oy = this.height / 2 + (((c - s) * dx + (s + c) * dz) * u) / 2
+    const stepX = c - s,
+      stepZ = c + s
+    const tx = tile.x / 16,
+      tz = tile.z / 16
+    const neighbors: (Tile | undefined)[] = []
+    for (let z = -1; z <= 1; z++)
+      for (let x = -1; x <= 1; x++) neighbors.push(tiles.get(`${tx + x},${tz + z}`))
+    const near = (x: number, z: number) => neighbors[4 + (x >> 4) + 3 * (z >> 4)]
+    const elevation = (x: number, z: number) => near(x, z)?.heights[(x & 15) + (z & 15) * 16] ?? -Infinity
+    for (let i = 0; i < 256; i++) {
+      if (tile.heights[i] < tile.low) continue
+      const x = i & 15,
+        z = i >> 4,
+        highest = tile.heights[i]
+      const px = ox + (stepZ * x - stepX * z) * u
+      const depth = stepX * (tile.x + x - Math.floor(v.x)) + stepZ * (tile.z + z - Math.floor(v.z))
+      const center = oy + ((stepX * x + stepZ * z) * u) / 2
+      const py = center + (v.y - highest) * u
+      if (px < -u || px >= this.width + u || py > this.height + u) continue
+      const seed = Math.imul(tile.x + x, 374761393) ^ Math.imul(tile.z + z, 668265263)
+      const hash = Math.imul(seed ^ (seed >>> 13), 1274126177)
+      const noise = 0.967 + (hash >>> 24) * 0.00026
+      let light = noise
+      if (v.shade && !this.coarse) {
+        const ax = lightX[v.sun],
+          az = lightZ[v.sun]
+        let shadow = 0
+        for (let k = 1; k <= 8; k++) {
+          const delta = elevation(x + k * ax, z + k * az) - highest - k
+          if (delta >= 0) {
+            shadow = (1 - k * 0.064) * 0.35
+            break
+          }
+        }
+        const ambient =
+          Number(elevation(x + 1, z) > highest) +
+          Number(elevation(x - 1, z) > highest) +
+          Number(elevation(x, z + 1) > highest) +
+          Number(elevation(x, z - 1) > highest)
+        light *= 1 - v.shade * (shadow + 0.052 * ambient)
+      }
+      const ix = ((x + stepX) & 15) + z * 16,
+        iz = x + ((z + stepZ) & 15) * 16
+      const nx = near(x + stepX, z),
+        nz = near(x, z + stepZ)
+      const bottom = Math.max(tile.low, Math.floor(v.y + (center - this.height) / u) - 1)
+      const top = Math.min(highest, Math.ceil(v.y + center / u) + 1)
+      for (const [sy, layer] of tile.layers) {
+        const base = sy * 16
+        if (base > top) break
+        if (base + 15 < bottom || !layer.occupied[i]) continue
+        const mask = ((2 << Math.min(15, top - base)) - 1) & (0xffff << Math.max(0, bottom - base))
+        const solid = layer.solid[i]
+        const above = (solid >>> 1) | (((tile.layers.get(sy + 1)?.solid[i] ?? 0) & 1) << 15)
+        const hidden =
+          solid & above & (nx?.layers.get(sy)?.solid[ix] ?? 0) & (nz?.layers.get(sy)?.solid[iz] ?? 0)
+        // A cut plane exposes the new top, even if a solid block was directly above it.
+        const exposed = highest - base < 16 ? 1 << (highest - base) : 0
+        let bits = layer.occupied[i] & mask & (~hidden | exposed)
+        while (bits) {
+          const dy = 31 - Math.clz32(bits & -bits)
+          bits &= bits - 1
+          const y = base + dy
+          const block = layer.palette[layer.indices?.[i + dy * 256] ?? 0]!
+          const cy = center + (v.y - y) * u
+          const level = block.glow
+            ? 1.1
+            : y === highest
+              ? light
+              : noise * (1 - v.shade * Math.min(0.27, (highest - y) * 0.04))
+          if (block.boxes && (!this.coarse || u >= 3)) {
+            for (const box of block.boxes) this.box(px, cy, depth, box, block, level)
+          } else this.box(px, cy, depth, full, block, level)
+        }
+      }
+    }
+  }
+}

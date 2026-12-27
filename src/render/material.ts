@@ -1,0 +1,224 @@
+// Albedo, not a baked face colour. Shadows and edge treatments are applied in screen space.
+const colors: Record<string, number> = {
+  grass_block: 0x95bf58,
+  moss_block: 0x83ad50,
+  dirt: 0xa9714d,
+  dirt_path: 0xd6a35d,
+  podzol: 0x916339,
+  stone: 0x93959d,
+  andesite: 0x818a95,
+  gravel: 0xb6aaa0,
+  cobblestone: 0x9da0a2,
+  stone_bricks: 0x999391,
+  granite: 0xb47b69,
+  diorite: 0xd8d7d3,
+  tuff: 0x6d7b7b,
+  deepslate: 0x576070,
+  basalt: 0x475460,
+  sand: 0xf4d99a,
+  sandstone: 0xe6be80,
+  smooth_sandstone: 0xffe9bd,
+  clay: 0xaeb9c7,
+  water: 0x37bed0,
+  bubble_column: 0x75dcec,
+  ice: 0x8be5ec,
+  snow: 0xf6fbff,
+  powder_snow: 0xf4f6fa,
+  lava: 0xff7631,
+  glowstone: 0xffc34e,
+  sea_lantern: 0xfff9ce,
+  lantern: 0xffb637,
+  torch: 0xffb637,
+  spruce_leaves: 0x25715a,
+  oak_leaves: 0x479553,
+  birch_leaves: 0x7db848,
+  cherry_leaves: 0xffadbf,
+  azalea_leaves: 0x69a649,
+  flowering_azalea_leaves: 0xaf9b8f,
+  dark_oak_leaves: 0x316541,
+  mangrove_leaves: 0x568442,
+  jungle_leaves: 0x699938,
+  pale_oak_leaves: 0xa5aba2,
+  oak_planks: 0xd4995c,
+  spruce_planks: 0x995c35,
+  dark_oak_log: 0x603b2c,
+  spruce_log: 0x734731,
+  bricks: 0xd35431,
+  red_terracotta: 0xb84227,
+  orange_terracotta: 0xe56f34,
+  terracotta: 0xb66043,
+  dandelion: 0xffd82b,
+  poppy: 0xf14736,
+  oxeye_daisy: 0xfff9d4,
+  pink_tulip: 0xff89b9,
+  lily_pad: 0x60a448,
+  short_grass: 0x75aa40,
+  pumpkin: 0xf89429,
+  melon: 0x9aaa39,
+  hay_block: 0xefbc39,
+  netherrack: 0x813c42,
+  end_stone: 0xf3edb9,
+  bedrock: 0x494958,
+  obsidian: 0x352947,
+  nether_portal: 0x973add,
+  soul_sand: 0x735244,
+  magma_block: 0xc04e25,
+  redstone_wire: 0xce2937,
+  emerald_block: 0x36d180,
+  diamond_block: 0x71e4e0,
+  gold_block: 0xffcd40,
+  copper_block: 0xcf7547,
+  lapis_block: 0x305eba,
+  amethyst_block: 0xa878d4,
+  moss_carpet: 0x8dbb56,
+  glass: 0xb9e0eb,
+}
+const dyes: Record<string, number> = {
+  white: 0xf5f4ee,
+  orange: 0xf28327,
+  magenta: 0xd155bd,
+  light_blue: 0x56b5e7,
+  yellow: 0xffcc31,
+  lime: 0x85c733,
+  pink: 0xf298b3,
+  light_gray: 0xb1b0a9,
+  gray: 0x53555b,
+  cyan: 0x2297a0,
+  purple: 0x9040c4,
+  blue: 0x404fa7,
+  brown: 0x895432,
+  green: 0x678833,
+  red: 0xc73736,
+  black: 0x2b2c34,
+}
+const family: [RegExp, number][] = [
+  [/torch|lantern|campfire|shroomlight|froglight/, 0xffbc52],
+  [/glass|ice|bubble_column/, 0xa4d9eb],
+  [/grass|fern|vine|lily|moss|cactus|wheat|kelp|sugar_cane|bamboo|sapling|leaves/, 0x79a941],
+  [/coral|flower|tulip|rose|azalea|lilac|allium/, 0xf493ae],
+  [/quartz|calcite|snow|iron|bone/, 0xeeeae1],
+  [/nether_brick|crimson/, 0x752e3a],
+  [/brick(?!.*stone)/, 0xbb6548],
+  [/deepslate|blackstone|coal|sculk/, 0x444957],
+  [/sand|end_stone/, 0xead193],
+  [/redstone|tnt/, 0xc73931],
+  [/stone|cobble|ore|furnace|dispenser/, 0x98989d],
+  [/dirt|mud|farmland|root/, 0x906344],
+  [/oxidized|warped|prismarine/, 0x45a397],
+  [/copper|acacia/, 0xc97345],
+  [/cherry/, 0xf0c4b8],
+  [/birch/, 0xead398],
+  [/spruce|dark_oak|log|wood/, 0x805033],
+  [/oak|plank|chest|barrel|fence|door|ladder|crafting|sign|jungle|bookshelf|rail/, 0xc89157],
+]
+export type Box = [number, number, number, number, number, number, number?] // local min, max, optional colour
+export interface Material {
+  color: number
+  side: number
+  boxes?: Box[]
+  glow: boolean
+}
+const cache = new Map<string, Material>()
+export function material(state: string): Material | undefined {
+  const cached = cache.get(state)
+  if (cached) return cached
+  const name = state.slice(state.indexOf(':') + 1).split('[', 1)[0]
+  if (/^(?:air|cave_air|void_air|structure_void|light|barrier)$/.test(name)) return
+  const dye =
+    /^(light_blue|light_gray|[a-z]+)_(?:concrete|glazed|stained|terracotta|wool|carpet|bed|candle|banner|shulker)/.exec(
+      name,
+    )
+  const color =
+    colors[name] ?? (dye && dyes[dye[1]]) ?? family.find(([rule]) => rule.test(name))?.[1] ?? 0xafa3a1
+  const side = /^(grass_block|dirt_path|podzol)$/.test(name) ? colors.dirt : color
+  let boxes: Box[] | undefined
+  if (name.endsWith('_slab') && !state.includes('type=double')) {
+    const b = state.includes('type=top') ? 0.5 : 0
+    boxes = [[0, b, 0, 1, b + 0.5, 1]]
+  } else if (name.endsWith('_stairs')) {
+    const b = state.includes('half=top') ? 0.5 : 0
+    const x = state.includes('east') ? 0.5 : 0,
+      z = state.includes('south') ? 0.5 : 0
+    const step: Box = [
+      x,
+      0.5 - b,
+      z,
+      state.includes('west') ? 0.5 : 1,
+      1 - b,
+      state.includes('north') ? 0.5 : 1,
+    ]
+    const base: Box = [0, b, 0, 1, b + 0.5, 1]
+    boxes = b ? [step, base] : [base, step]
+  } else if (name === 'repeater' || name === 'comparator') {
+    const powered = state.includes('powered=true') ? 0xff4834 : 0x981e23
+    const alongX = /facing=(east|west)/.test(state)
+    boxes = [[0, 0, 0, 1, 0.125, 1, 0xded9cd]]
+    for (const t of [0.22, 0.78]) {
+      const x = alongX ? t : 0.5,
+        z = alongX ? 0.5 : t
+      boxes.push([x - 0.105, 0.125, z - 0.105, x + 0.105, 0.44, z + 0.105, powered])
+    }
+  } else if (name === 'redstone_wire') {
+    const dust = state.includes('power=0') ? 0x8b3431 : 0xf33425
+    boxes = [[0.32, 0, 0.32, 0.68, 0.052, 0.68, dust]]
+    if (!state.includes('west=none') || !state.includes('east=none'))
+      boxes.push([
+        state.includes('west=none') ? 0.4 : 0,
+        0,
+        0.39,
+        state.includes('east=none') ? 0.6 : 1,
+        0.05,
+        0.61,
+        dust,
+      ])
+    if (!state.includes('north=none') || !state.includes('south=none'))
+      boxes.push([
+        0.39,
+        0,
+        state.includes('north=none') ? 0.4 : 0,
+        0.61,
+        0.05,
+        state.includes('south=none') ? 0.6 : 1,
+        dust,
+      ])
+  } else if (/carpet|^snow$|lily_pad|wire|rail|pressure_plate/.test(name)) {
+    boxes = [[0, 0, 0, 1, Number(state.match(/layers=(\d)/)?.[1] ?? 1) / 8, 1]]
+  } else if (/^lantern$|torch|end_rod|candle/.test(name)) {
+    boxes = [[0.27, 0, 0.27, 0.73, 0.72, 0.73]]
+  } else if (/_fence$|_wall$|glass_pane|iron_bars/.test(name)) {
+    boxes = [[0.32, 0, 0.32, 0.68, 1, 0.68]]
+    for (const v of [0.25, 0.71]) {
+      if (!state.includes('west=false') || !state.includes('east=false'))
+        boxes.push([
+          state.includes('west=false') ? 0.4 : 0,
+          v,
+          0.41,
+          state.includes('east=false') ? 0.6 : 1,
+          v + 0.19,
+          0.59,
+        ])
+      if (!state.includes('north=false') || !state.includes('south=false'))
+        boxes.push([
+          0.41,
+          v,
+          state.includes('north=false') ? 0.4 : 0,
+          0.59,
+          v + 0.19,
+          state.includes('south=false') ? 0.6 : 1,
+        ])
+    }
+  } else if (/dandelion|poppy|daisy|tulip|flower|orchid|allium|short_grass|^grass$|fern|sapling/.test(name)) {
+    boxes = [
+      [0.42, 0, 0.42, 0.58, 0.62, 0.58, 0x619432],
+      [0.24, 0.52, 0.24, 0.76, 0.96, 0.76],
+    ]
+  }
+  const block = {
+    color,
+    side,
+    boxes,
+    glow: /lantern|glowstone|lava|torch|light$/.test(name),
+  }
+  cache.set(state, block)
+  return block
+}
