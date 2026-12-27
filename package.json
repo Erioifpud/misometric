@@ -1,0 +1,36 @@
+{
+  "name": "misometric",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.23.0",
+  "engines": { "node": ">=22.18.0" },
+  "scripts": {
+    "dev": "vite build && node scripts/tinyjs.ts dev",
+    "web": "vite",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "build:web": "pnpm check && vite build",
+    "build": "pnpm run build:web && node scripts/tinyjs.ts build"
+  },
+  "dependencies": {
+    "@zip.js/zip.js": "^2.8.0",
+    "fflate": "^0.8.2",
+    "lucide-react": "^0.577.0",
+    "mutf-8": "^1.2.6",
+    "nbtify": "^2.2.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "esbuild": "^0.28.2",
+    "minecraft-data": "3.120.0",
+    "typescript": "^6.0.0",
+    "vite": "^8.0.0",
+    "vitest": "^4.1.0"
+  }
+}

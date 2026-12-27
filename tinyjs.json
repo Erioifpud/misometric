@@ -1,0 +1,14 @@
+{
+  "$schema": "https://tinyjs.app/schema/tinyjs.schema.json",
+  "name": "misometric",
+  "title": "Misometric",
+  "id": "app.misometric.desktop",
+  "version": "0.1.0",
+  "minTinyjsVersion": "0.84.0",
+  "size": "1360x840",
+  "pageOrigin": "app",
+  "chrome": { "menu": false },
+  "rememberWindows": true,
+  "backend": "src/backend/main.ts",
+  "frontend": { "dir": "web-dist" }
+}
