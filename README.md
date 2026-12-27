@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Erioifpud/misometric/actions/workflows/windows.yml"><strong>获取 Windows 版</strong></a>　·　
+  <a href="https://github.com/Erioifpud/misometric/releases"><strong>获取 Windows 版</strong></a>　·　
   <a href="#打开场景">支持格式</a>　·　
   <a href="#导出图片">导出图片</a>　·　
   <a href="#连接-ai">连接 AI</a>　·　
@@ -14,7 +14,7 @@
 
 ## 第一次使用
 
-1. **下载桌面版。** 在 [Windows 构建列表](https://github.com/Erioifpud/misometric/actions/workflows/windows.yml?query=branch%3Amain) 打开最近一次成功的 `main` 构建，登录 GitHub 后从页面底部的 **Artifacts** 下载 `Misometric-Windows-x64`，解压后运行 `misometric.exe`。
+1. **下载桌面版。** 前往 [GitHub Releases](https://github.com/Erioifpud/misometric/releases)，在最新版本的 **Assets** 中下载 `Misometric-Windows-x64-*.zip`，完整解压后运行 `misometric.exe`。
 2. **先试试「云杉溪谷」。** 在内置场景里滚轮缩放，按 `Q` 或 `E` 换个方向。打开右上角的「显示设置」，降低**剖切高度**，看屋顶下的结构。
 3. **换成自己的建筑。** 拖入文件或目录，把想看的建筑移到画面中央，按 `A` 自动构图。若角度不合适，可以在底部撤销。
 
