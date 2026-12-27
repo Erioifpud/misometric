@@ -1,8 +1,18 @@
 name: Windows
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   desktop:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      artifact: ${{ steps.windows.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
@@ -11,9 +21,45 @@ jobs:
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+      - name: Set the desktop build version
+        id: version
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs')
+          const app = require('./tinyjs.json')
+          const { GITHUB_RUN_NUMBER, GITHUB_RUN_ATTEMPT, GITHUB_OUTPUT } = process.env
+          app.version += `-build.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}`
+          fs.writeFileSync('tinyjs.json', JSON.stringify(app))
+          fs.appendFileSync(GITHUB_OUTPUT, `version=${app.version}\n`)
+          NODE
       - run: pnpm build
-      - uses: actions/upload-artifact@v4
+      - name: Upload Windows ZIP
+        id: windows
+        uses: actions/upload-artifact@v4
         with:
           name: Misometric-Windows-x64
           path: dist/
           if-no-files-found: error
+
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Publish Windows release for the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.desktop.outputs.version }}
+          ARTIFACT_ID: ${{ needs.desktop.outputs.artifact }}
+        run: |
+          tag="v$VERSION"
+          zip="Misometric-Windows-x64-$tag.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$zip"
+          unzip -tq "$zip"
+          unzip -Z1 "$zip" | grep -Fx 'misometric.exe'
+          gh release create "$tag" "$zip" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Misometric $tag" --generate-notes --latest
