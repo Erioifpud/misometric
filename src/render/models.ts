@@ -11,7 +11,15 @@ export function facing(state: string): Direction {
 export function circuit(state: string, comparator: boolean, [dx, dz]: Direction) {
   const boxes: Box[] = [[0, 0, 0, 1, 0.125, 1, comparator ? 0xccc9bf : 0xe0dcd1]]
   // Diode block states face the input. Negative offsets point to the output.
-  function part(t: number, lateral: number, length: number, width: number, y: number, top: number, color: number) {
+  function part(
+    t: number,
+    lateral: number,
+    length: number,
+    width: number,
+    y: number,
+    top: number,
+    color: number,
+  ) {
     const x = 0.5 + dx * t - dz * lateral,
       z = 0.5 + dz * t + dx * lateral
     const w = (dx ? length : width) / 2,
@@ -23,18 +31,16 @@ export function circuit(state: string, comparator: boolean, [dx, dz]: Direction)
   if (comparator) part(0.23, 0, 0.085, 0.54, 0.125, 0.14, track)
   const distant = boxes.slice()
   const powered = state.includes('powered=true')
-  function pin(t: number, lateral: number, size: number, lit: boolean) {
-    const y = 0.14 + size * 0.75
-    part(t, lateral, 0.065, 0.065, 0.14, y, 0x75533d)
-    part(t, lateral, size, size, y, y + size * 0.65, lit ? 0xdb604b : 0x884441)
+  function lamp(t: number, lateral: number, size: number, lit: boolean) {
+    part(t, lateral, size, size, 0.14, 0.14 + size * 0.65, lit ? 0xee5441 : 0x883c42)
   }
-  pin(-0.28, 0, 0.14, comparator ? state.includes('mode=subtract') : powered)
+  lamp(-0.28, 0, 0.18, comparator ? state.includes('mode=subtract') : powered)
   if (comparator) {
-    pin(0.23, -0.22, 0.095, powered)
-    pin(0.23, 0.22, 0.095, powered)
+    lamp(0.23, -0.22, 0.15, powered)
+    lamp(0.23, 0.22, 0.15, powered)
   } else {
     const delay = Number(state.match(/delay=([1-4])/)?.[1] ?? 1)
-    pin(0.06 + (delay - 1) * 0.09, 0, 0.095, powered)
+    lamp(0.06 + (delay - 1) * 0.09, 0, 0.15, powered)
   }
   return { boxes, distant }
 }
