@@ -1,4 +1,5 @@
 import type { Box, Material } from './material'
+import { PixelArt } from './pixel'
 import type { Tile, Tiles } from './tile'
 import { cos, sin, type View } from './view'
 
@@ -26,6 +27,7 @@ export class Frame {
   private readonly s: number
   private readonly left: number
   private readonly right: number
+  private readonly art?: PixelArt
   readonly width: number
   readonly height: number
   constructor(
@@ -43,6 +45,7 @@ export class Frame {
     const light = (v.sun - v.turn + 4) % 4
     this.left = [0.88, 0.81, 0.63, 0.68][light]
     this.right = [0.62, 0.86, 0.91, 0.71][light]
+    if (v.pixel) this.art = new PixelArt(this, this.depth, v.unit, v.edge, this.left, this.right, coarse)
   }
 
   // Rasterize one projected face from a corner and its two edge vectors.
@@ -78,7 +81,7 @@ export class Frame {
 
   // Orthographic projection has a useful ordering invariant: at equal X'+Z'
   // two distinct columns cannot overlap. Within a column we draw bottom up.
-  private box(px: number, py: number, depth: number, box: Box, m: Material, light: number) {
+  private box(px: number, py: number, depth: number, box: Box, m: Material, light: number, seed: number) {
     const { u, c, s, width, height, pixels } = this
     const a = (box[0] + box[3] - 1) * 0.5,
       b = (box[2] + box[5] - 1) * 0.5
@@ -92,6 +95,10 @@ export class Frame {
     const h = (box[4] - box[1]) * u
     if (!box[7] && (back > height || back + (w + d) * 0.5 + h < 0 || left >= width || right <= 0)) return
     const color = box[6] ?? m.color
+    if (this.art && !box[7]) {
+      this.art.box(depth, left, back, w, d, h, m, color, light, seed)
+      return
+    }
     const top = tint(color, light * 1.055)
     if (box[7]) {
       // Project a rotated square section perpendicular to the shaft. Both
@@ -162,12 +169,20 @@ export class Frame {
     }
   }
 
+  finish() {
+    this.art?.outline()
+  }
+
   draw(tile: Tile, tiles: Tiles) {
     const { v, u, c, s } = this
     const dx = tile.x - v.x,
       dz = tile.z - v.z
-    const ox = this.width / 2 + ((c + s) * dx + (s - c) * dz) * u
-    const oy = this.height / 2 + (((c - s) * dx + (s + c) * dz) * u) / 2
+    let ox = this.width / 2 + ((c + s) * dx + (s - c) * dz) * u
+    let oy = this.height / 2 + (((c - s) * dx + (s + c) * dz) * u) / 2
+    if (this.art && u % 2 === 0) {
+      ox = Math.round(ox)
+      oy = Math.round(oy + v.y * u) - v.y * u
+    }
     const stepX = c - s,
       stepZ = c + s
     const tx = tile.x / 16,
@@ -244,9 +259,9 @@ export class Frame {
               : noise * (1 - v.shade * Math.min(0.27, (highest - y) * 0.04))
           if (block.boxes) {
             const boxes =
-              v.unit < 8 && block.distant ? block.distant : block.connect?.(at, x, y, z) ?? block.boxes
-            for (const box of boxes) this.box(px, cy, depth, box, block, level)
-          } else this.box(px, cy, depth, full, block, level)
+              v.unit < 8 && block.distant ? block.distant : (block.connect?.(at, x, y, z) ?? block.boxes)
+            for (const box of boxes) this.box(px, cy, depth, box, block, level, hash + y)
+          } else this.box(px, cy, depth, full, block, level, hash + y)
         }
       }
     }

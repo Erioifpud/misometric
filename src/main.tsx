@@ -14,6 +14,7 @@ import {
   LoaderCircle,
   Minus,
   Mouse,
+  Palette,
   Plus,
   RotateCcw,
   RotateCw,
@@ -180,7 +181,11 @@ function App() {
         onLostPointerCapture={() => (pointer.current = null)}
         onDoubleClick={() => viewer.current?.reset()}
       >
-        <canvas ref={canvas} aria-label="等距场景" />
+        <canvas
+          ref={canvas}
+          aria-label="等距场景"
+          className={view.pixel && view.unit >= 4 ? 'pixel' : undefined}
+        />
       </div>
       <header data-tiny-drag={controls ? '' : undefined}>
         <div className="identity">
@@ -290,6 +295,28 @@ function App() {
                   </button>
                 </div>
                 <label>
+                  <Palette />
+                  渲染风格
+                </label>
+                <div className="segments" role="group" aria-label="渲染风格">
+                  <button aria-pressed={!view.pixel} onClick={() => change({ pixel: false })}>
+                    柔和立体
+                  </button>
+                  <button aria-pressed={view.pixel} onClick={() => change({ pixel: true })}>
+                    像素卡通
+                  </button>
+                </div>
+                {view.pixel && (
+                  <button
+                    className="pixel-scale"
+                    aria-pressed={view.unit === 16}
+                    onClick={() => viewer.current?.alignPixels()}
+                  >
+                    <Scan />
+                    推荐倍率 · 方块宽 32 px{view.unit === 16 && <Check />}
+                  </button>
+                )}
+                <label>
                   <Box />
                   观察方向
                 </label>
@@ -330,7 +357,7 @@ function App() {
                 {(
                   [
                     ['shade', '阴影浓度'],
-                    ['edge', '边缘明暗'],
+                    ['edge', view.pixel ? '描边浓度' : '边缘明暗'],
                   ] as const
                 ).map(([key, label]) => (
                   <label key={key}>

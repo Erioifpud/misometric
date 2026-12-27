@@ -7,6 +7,7 @@ export interface View extends Point {
   turn: number
   cut: number
   shade: number
+  pixel: boolean
   edge: number
   sun: number
 }
@@ -20,7 +21,7 @@ export type Info = Pick<Scene, 'name' | 'format' | 'bounds'> & {
   top: number
 }
 export const directions = ['东南', '西南', '西北', '东北']
-export const defaults = { turn: 0, cut: Infinity, shade: 0.84, edge: 0.32, sun: 0 }
+export const defaults = { turn: 0, cut: Infinity, shade: 0.84, edge: 0.32, sun: 0, pixel: false }
 export const cos = [1, 0, -1, 0],
   sin = [0, 1, 0, -1]
 

@@ -168,6 +168,12 @@ export class Viewer {
     this.refresh(true)
   }
 
+  alignPixels() {
+    this.view.unit = 16
+    this.fitted = false
+    this.refresh()
+  }
+
   zoom(factor: number, px = innerWidth / 2, py = innerHeight / 2) {
     const v = this.view
     const unit = Math.min(72, Math.max(Math.min(0.06, this.unit, v.unit), v.unit * factor))

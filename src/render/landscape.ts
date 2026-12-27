@@ -129,7 +129,13 @@ export class Landscape {
       return cy - bottom >= -limit && cy - Math.min(cut, top) <= limit
     })
     refs.sort((p, q) => distance(p, x, z) - distance(q, x, z))
-    const frameRatio = coarse ? 0.65 : Math.min(Math.max(1.8, ratio), Math.sqrt(4500000 / (width * height)))
+    // At normal zoom a pixel-art texel is one screen pixel. Supersample the
+    // overview instead; single-sample subpixel rails and wires would flicker.
+    const frameRatio = coarse
+      ? 0.65
+      : view.pixel && unit >= 4
+        ? 1
+        : Math.min(Math.max(1.8, ratio), Math.sqrt(4500000 / (width * height)))
     const frame = new Frame(view, coarse, frameRatio)
     const index = new Map<string, ChunkRef>()
     const pages = new Map<string, ChunkRef[]>()
@@ -196,6 +202,9 @@ export class Landscape {
         next = performance.now() + 600
       }
     }
-    if (!cancelled()) emit(frame, refs.length, refs.length, true)
+    if (!cancelled()) {
+      frame.finish()
+      emit(frame, refs.length, refs.length, true)
+    }
   }
 }
