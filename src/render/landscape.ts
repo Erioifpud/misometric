@@ -1,5 +1,6 @@
 import type { ChunkRef, Scene } from '../domain'
 import { Frame } from './frame'
+import { Composition } from './compose'
 import { Tile, type Tiles } from './tile'
 import { cos, distance, sin, type Info, type View } from './view'
 
@@ -107,6 +108,35 @@ export class Landscape {
       top,
     }
     return this.info
+  }
+
+  async compose(view: View, cancelled: () => boolean) {
+    const cx = Math.floor(Math.round(view.x) / 16),
+      cz = Math.floor(Math.round(view.z) / 16)
+    // Start local. If the selected structure hits the search boundary, reuse
+    // cached chunks and include a wider ring. Never load the entire dimension.
+    let radius = this.scene.bounds ? 0 : 48
+    let start = performance.now()
+    for (;;) {
+      const subject = new Composition(view, radius)
+      const refs = radius
+        ? this.scene.chunks.filter(
+            (ref) => Math.max(Math.abs(ref.x - cx), Math.abs(ref.z - cz)) <= radius / 16,
+          )
+        : this.scene.chunks
+      for (let i = 0; i < refs.length; i += 8) {
+        const tiles = await Promise.all(refs.slice(i, i + 8).map((ref) => this.read(ref, view.cut)))
+        if (cancelled()) return
+        for (const tile of tiles) if (tile) subject.add(tile)
+        if (performance.now() - start > 16) {
+          await pause()
+          if (cancelled()) return
+          start = performance.now()
+        }
+      }
+      if (!radius || !subject.selectRegion() || radius >= 96) return subject.result()
+      radius *= 2
+    }
   }
 
   async render(

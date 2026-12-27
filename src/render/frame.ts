@@ -4,12 +4,10 @@ import { ordered } from './parts'
 import { over } from './glass'
 import type { Mark } from './faces'
 import type { Tile, Tiles } from './tile'
-import { cos, sin, type View } from './view'
+import { cos, sin, lightX, lightZ, type View } from './view'
 
 const full: Box = [0, 0, 0, 1, 1, 1]
 const compass = ['south', 'west', 'north', 'east']
-const lightX = [-1, 1, 1, -1],
-  lightZ = [1, 1, -1, -1]
 
 // ImageData stores R,G,B,A bytes. Tint shadowed faces towards cool skylight
 // instead of multiplying everything down towards black.
@@ -47,7 +45,8 @@ export class Frame {
     this.depth = new Int32Array(this.pixels.length).fill(-2147483648)
     this.c = cos[v.turn]
     this.s = sin[v.turn]
-    const light = (v.sun - v.turn + 4) % 4
+    // Sun directions are numbered clockwise, camera turns counterclockwise.
+    const light = (v.sun + v.turn) % 4
     this.left = [0.88, 0.81, 0.63, 0.68][light]
     this.right = [0.62, 0.86, 0.91, 0.71][light]
     if (v.pixel) this.art = new PixelArt(this, this.depth, v.unit, v.edge, this.left, this.right, coarse)

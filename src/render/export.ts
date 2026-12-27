@@ -2,7 +2,8 @@ import type { Scene } from '../domain'
 import { Frame } from './frame'
 import { PngWriter } from './png'
 import { Tile, type Tiles } from './tile'
-import { cos, sin, shift, recommendedUnit, type View } from './view'
+import { shift, recommendedUnit, type View } from './view'
+import { lowest, Silhouette } from './silhouette'
 
 const unit = recommendedUnit
 const tileWidth = 512
@@ -20,31 +21,19 @@ interface Extent {
 // Project the highest and lowest occupied cell of each column. Schematic
 // selections often include large empty margins or separated Litematica regions.
 function project(tile: Tile, turn: number, originY: number): Extent {
-  const a = cos[turn] - sin[turn],
-    b = cos[turn] + sin[turn]
-  let left = Infinity,
-    right = -Infinity,
-    top = Infinity,
-    bottom = -Infinity
+  const bounds = new Silhouette(turn)
   for (let i = 0; i < 256; i++) {
     const highest = tile.heights[i]
     if (highest < tile.low) continue
-    const x = tile.x + (i & 15),
-      z = tile.z + (i >> 4)
-    const px = (b * x - a * z) * unit
-    const py = ((a * x + b * z) / 2 + originY) * unit
-    left = Math.min(left, px - unit)
-    right = Math.max(right, px + unit)
-    top = Math.min(top, py - (highest + 1) * unit)
-    for (const [sy, layer] of tile.layers) {
-      const bits = layer.occupied[i]
-      if (!bits) continue
-      const lowest = sy * 16 + 31 - Math.clz32(bits & -bits)
-      bottom = Math.max(bottom, py - (lowest - 1) * unit)
-      break
-    }
+    bounds.include(tile.x + (i & 15), tile.z + (i >> 4), lowest(tile, i), highest)
   }
-  return { tile, left, right, top, bottom }
+  return {
+    tile,
+    left: bounds.left * unit,
+    right: bounds.right * unit,
+    top: (bounds.top + originY) * unit,
+    bottom: (bounds.bottom + originY) * unit,
+  }
 }
 
 // Copy only the interior. The smooth style renders at 2×; average in
