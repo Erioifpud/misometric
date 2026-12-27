@@ -49,23 +49,20 @@ export function torch(state: string, name: string) {
   const boxes: Box[] = []
   const wall = name.includes('wall_torch')
   const [dx, dz] = facing(state)
-  function part(offset: number, y: number, top: number, radius: number, color: number) {
-    const x = 0.5 - dx * offset,
-      z = 0.5 - dz * offset
-    boxes.push([x - radius, y, z - radius, x + radius, top, z + radius, color])
+  const offset = wall ? 0.15 : 0
+  const x = 0.5 - dx * offset,
+    z = 0.5 - dz * offset
+  const y = wall ? 0.64 : 0.5
+  function part(base: number, top: number, radius: number, color: number, lean?: Direction) {
+    boxes.push([x - radius, base, z - radius, x + radius, top, z + radius, color, lean])
   }
-  if (wall) {
-    // Step the shaft out from the support face towards the flame.
-    for (let i = 0; i < 4; i++) part(0.43 - i * 0.08, 0.2 + i * 0.1, 0.36 + i * 0.1, 0.07, 0x996339)
-  } else part(0, 0, 0.52, 0.07, 0x996339)
-  const offset = wall ? 0.15 : 0,
-    y = wall ? 0.64 : 0.5
+  part(wall ? 0.2 : 0, y + 0.02, 0.07, 0x996339, wall ? [dx * 0.3, dz * 0.3] : undefined)
   const red = name.startsWith('redstone'),
     soul = name.startsWith('soul')
-  if (state.includes('lit=false')) part(offset, y, y + 0.12, 0.09, 0x603635)
+  if (state.includes('lit=false')) part(y, y + 0.12, 0.09, 0x603635)
   else {
-    part(offset, y, y + 0.125, 0.1, red ? 0xd53b2d : soul ? 0x23b7cc : 0xf58a28)
-    part(offset, y + 0.125, y + 0.2, 0.065, red ? 0xff9471 : soul ? 0x9efffc : 0xffef94)
+    part(y, y + 0.125, 0.1, red ? 0xd53b2d : soul ? 0x23b7cc : 0xf58a28)
+    part(y + 0.125, y + 0.2, 0.065, red ? 0xff9471 : soul ? 0x9efffc : 0xffef94)
   }
   return boxes
 }

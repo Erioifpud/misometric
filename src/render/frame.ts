@@ -45,6 +45,37 @@ export class Frame {
     this.right = [0.62, 0.86, 0.91, 0.71][light]
   }
 
+  // Rasterize one projected face from a corner and its two edge vectors.
+  private quad(
+    x: number,
+    y: number,
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    depth: number,
+    ink: number,
+  ) {
+    const det = ax * by - ay * bx
+    const x0 = Math.max(0, Math.floor(x + Math.min(0, ax) + Math.min(0, bx)))
+    const x1 = Math.min(this.width, Math.ceil(x + Math.max(0, ax) + Math.max(0, bx)))
+    const y0 = Math.max(0, Math.floor(y + Math.min(0, ay) + Math.min(0, by)))
+    const y1 = Math.min(this.height, Math.ceil(y + Math.max(0, ay) + Math.max(0, by)))
+    for (let j = y0; j < y1; j++) {
+      const dy = j + 0.5 - y
+      for (let i = x0; i < x1; i++) {
+        const dx = i + 0.5 - x
+        const a = (dx * by - dy * bx) / det,
+          b = (dy * ax - dx * ay) / det
+        if (a < 0 || b < 0 || a > 1 || b > 1) continue
+        const index = j * this.width + i
+        if (this.depth[index] > depth) continue
+        this.depth[index] = depth
+        this.pixels[index] = ink
+      }
+    }
+  }
+
   // Orthographic projection has a useful ordering invariant: at equal X'+Z'
   // two distinct columns cannot overlap. Within a column we draw bottom up.
   private box(px: number, py: number, depth: number, box: Box, m: Material, light: number) {
@@ -59,9 +90,46 @@ export class Frame {
       right = left + w + d
     const back = py + (rx + rz) * 0.5 + (0.5 - box[4]) * u - (w + d) * 0.25
     const h = (box[4] - box[1]) * u
-    if (back > height || back + (w + d) * 0.5 + h < 0 || left >= width || right <= 0) return
+    if (!box[7] && (back > height || back + (w + d) * 0.5 + h < 0 || left >= width || right <= 0)) return
     const color = box[6] ?? m.color
     const top = tint(color, light * 1.055)
+    if (box[7]) {
+      // Project a rotated square section perpendicular to the shaft. Both
+      // visible sides share the same long edge, from the flame to the wall.
+      const [dx, dz] = box[7]
+      const across = ((c + s) * dx - (c - s) * dz) * u
+      const forward = ((c - s) * dx + (c + s) * dz) * u
+      const length = Math.hypot(h, forward)
+      const sign = Math.sign(across * forward)
+      const ax = (sign * w * h) / length,
+        ay = (w * (h / 2 + forward)) / length
+      const bx = -sign * w,
+        by = w / 2
+      const x = px + rx - rz + (ax + bx) / 2
+      const y = back + (w + d) / 4 + (ay + by) / 2
+      this.quad(
+        x,
+        y,
+        -ax,
+        -ay,
+        -across,
+        h - forward / 2,
+        depth,
+        tint(color, light * (ax > 0 ? this.left : this.right)),
+      )
+      this.quad(
+        x,
+        y,
+        -bx,
+        -by,
+        -across,
+        h - forward / 2,
+        depth,
+        tint(color, light * (bx > 0 ? this.left : this.right)),
+      )
+      this.quad(x, y, -ax, -ay, -bx, -by, depth, top)
+      return
+    }
     const bevel = this.coarse ? 0 : this.v.edge * Math.min(1, Math.max(0, (this.v.unit - 2) / 9))
     const highlight = bevel ? tint(color, light * (1.055 + bevel * 0.14)) : top
     const lip = color !== m.side && !box[6] ? 0.25 * u : 0

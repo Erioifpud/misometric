@@ -113,7 +113,10 @@ const family: [RegExp, number][] = [
   [/spruce|dark_oak|log|wood/, 0x805033],
   [/oak|plank|chest|barrel|fence|door|ladder|crafting|sign|jungle|bookshelf|rail/, 0xc89157],
 ]
-export type Box = [number, number, number, number, number, number, number?] // local min, max, optional colour
+// Local bounds and optional colour. For a tilted post the horizontal bounds
+// describe its top; lean is the horizontal displacement from foot to top.
+export type Box = [x0: number, y0: number, z0: number, x1: number, y1: number, z1: number,
+  color?: number, lean?: [number, number]]
 export interface Material {
   name: string
   color: number
