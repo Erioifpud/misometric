@@ -537,6 +537,22 @@ input[type='range'] {
   border: 1px solid #192c3433;
   border-radius: 50%;
 }
+.swatches input[type='color'] {
+  width: 26px;
+  height: 24px;
+  border-radius: 6px;
+  background: white;
+  border: 1px solid #192c3433;
+  padding: 2px;
+  cursor: pointer;
+}
+.swatches input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.swatches input::-webkit-color-swatch {
+  border: 0;
+  border-radius: 4px;
+}
 .swatches [aria-pressed='true'] {
   outline: 1.6px solid var(--green);
   outline-offset: 2px;
@@ -661,6 +677,21 @@ aside {
     margin: 0 6px 0 14px;
   }
 }
+@media (max-width: 1040px) {
+  header[data-tiny-drag] {
+    gap: 8px;
+  }
+  header[data-tiny-drag] .actions {
+    gap: 6px;
+  }
+  header[data-tiny-drag] .full-export {
+    width: 40px;
+    padding: 0;
+  }
+  header[data-tiny-drag] .full-export span {
+    display: none;
+  }
+}
 @media (max-width: 660px) {
   .scene small {
     display: none;
@@ -678,7 +709,7 @@ aside {
     padding: 0 9px;
   }
   .files.right {
-    right: -82px;
+    right: -122px;
   }
   nav {
     bottom: 14px;

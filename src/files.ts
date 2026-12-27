@@ -1,4 +1,5 @@
 import type { InputFile } from './domain'
+import type { Message } from './mcp/bridge'
 
 type LocalFile = Pick<File, 'name' | 'size' | 'slice'>
 type LocalHandle =
@@ -16,6 +17,11 @@ type LocalHandle =
       }): Promise<Array<{ kind: string; path: string; size: number; handle: LocalHandle }>>
     }
 interface Desktop {
+  api: {
+    call(name: string, args?: unknown): Promise<unknown>
+    on(name: string, listener: (event: Message) => void): () => void
+  }
+  clipboard: { write(data: { text: string }): Promise<void> }
   win: {
     onDrop(listener: (paths: string[]) => void): () => void
     minimize(): Promise<void>

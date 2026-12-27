@@ -28,13 +28,14 @@ import {
   Upload,
   X,
 } from 'lucide-react'
-import { Viewer, start } from './viewer'
+import { Viewer, start, backgrounds } from './viewer'
+import { McpPanel } from './mcp/Panel'
+import { isDark } from './mcp/bridge'
 import { defaults, directions, cos, sin, recommendedUnit } from './render/view'
 import { desktop, listenDrop, pickFiles, saveFile } from './files'
 import './style.css'
 
 const controls = desktop?.win
-const backgrounds = ['#f1f4f3', '#f6f2e8', '#e0edf4', '#252e36']
 function Axis({ turn }: { turn: number }) {
   const c = cos[turn],
     s = sin[turn]
@@ -64,8 +65,7 @@ function App() {
   const [status, setStatus] = useState(start)
   const [menu, setMenu] = useState('')
   const [drop, setDrop] = useState(false)
-  const [grid, setGrid] = useState(true)
-  const [bg, setBg] = useState(0)
+  const { grid, background: bg } = status
   const [notice, setNotice] = useState('')
   const { scene, view, zoom, error, progress, exportPercent } = status
   const info = scene?.info
@@ -162,8 +162,8 @@ function App() {
   const change = (values: Partial<typeof defaults>, moving = false) => viewer.current?.change(values, moving)
   return (
     <main
-      className={`${bg === 3 ? 'dark' : ''} ${!demo || zoom > 110 ? 'overlay' : ''}`}
-      style={{ backgroundColor: backgrounds[bg] }}
+      className={`${isDark(bg) ? 'dark' : ''} ${!demo || zoom > 110 ? 'overlay' : ''}`}
+      style={{ backgroundColor: bg }}
       onPointerDown={(e) => {
         if (!(e.target as HTMLElement).closest('[data-popup]')) setMenu('')
       }}
@@ -300,6 +300,13 @@ function App() {
               <span>导出全貌</span>
             </button>
           )}
+          <McpPanel
+            open={menu === 'mcp'}
+            toggle={() => toggle('mcp')}
+            viewer={viewer}
+            canvas={canvas}
+            filtered={status.filtered}
+          />
           <div className="anchor" data-popup="">
             <button
               className="square"
@@ -404,11 +411,18 @@ function App() {
                       <button
                         key={i}
                         title={['雾白', '米色', '浅蓝', '石墨'][i]}
-                        aria-pressed={bg === i}
+                        aria-pressed={bg === background}
                         style={{ background }}
-                        onClick={() => setBg(i)}
+                        onClick={() => viewer.current?.setBackdrop(background, grid)}
                       />
                     ))}
+                    <input
+                      type="color"
+                      title={`自定义背景 ${bg}`}
+                      aria-label="自定义背景"
+                      value={bg}
+                      onChange={(event) => viewer.current?.setBackdrop(event.target.value, grid)}
+                    />
                   </div>
                 </div>
                 <div className="row">
@@ -417,15 +431,15 @@ function App() {
                     role="switch"
                     aria-label="显示点阵"
                     aria-checked={grid}
-                    onClick={() => setGrid(!grid)}
+                    onClick={() => viewer.current?.setBackdrop(bg, !grid)}
                   />
                 </div>
                 <button
                   className="reset"
                   onClick={() => {
                     change(defaults)
-                    setBg(0)
-                    setGrid(true)
+                    viewer.current?.setBackdrop(backgrounds[0], true)
+                    viewer.current?.clearShader()
                   }}
                 >
                   <RotateCcw size={14} />
@@ -539,7 +553,11 @@ function App() {
           <span>自动构图</span>
         </button>
         {status.canUndo && (
-          <button title="撤销自动构图" aria-label="撤销自动构图" onClick={() => viewer.current?.undoComposition()}>
+          <button
+            title="撤销自动构图"
+            aria-label="撤销自动构图"
+            onClick={() => viewer.current?.undoComposition()}
+          >
             <Undo2 />
           </button>
         )}
