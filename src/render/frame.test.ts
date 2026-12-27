@@ -2,6 +2,9 @@ import { expect, it } from 'vitest'
 import { gzipSync, zipSync } from 'fflate'
 import { Int16, write } from 'nbtify'
 import { catalog } from '../catalog'
+import { blueprint } from '../blueprint'
+import { Builder } from '../blueprint/builder'
+import type { Scene } from '../domain'
 import { Landscape } from './landscape'
 import { defaults, shift } from './view'
 import { Frame } from './frame'
@@ -62,6 +65,52 @@ it('ZIP 内的悬空蓝图：切除上层后露出下层，四个方向旋转不
     shift(view, -60, -64)
     expect(view.x).toBeCloseTo(center.x)
     expect(view.z).toBeCloseTo(center.z)
+  }
+})
+
+it('旧蓝图的红石线跨负区块转弯、爬升，四个视角与显式连接一致', async () => {
+  const raw = await write({
+    Width: new Int16(2),
+    Length: new Int16(2),
+    Height: new Int16(2),
+    WEOffsetX: -1,
+    WEOffsetY: -1,
+    WEOffsetZ: -1,
+    Blocks: Int8Array.of(55, 55, 0, 1, 0, 0, 0, 55),
+    Data: Int8Array.of(15, 14, 7, 0, 0, 0, 0, 0),
+  })
+  const legacy = await blueprint({ path: '转角.schematic', size: raw.length, slice: async () => raw })
+  const out = new Builder()
+  out.region({ x: -1, y: -1, z: -1 }, { x: 2, y: 2, z: 2 })
+  out.set(-1, -1, -1, 'minecraft:redstone_wire[east=side,north=none,power=15,south=none,west=side]')
+  out.set(0, -1, -1, 'minecraft:redstone_wire[east=none,north=none,power=14,south=up,west=side]')
+  out.set(0, -1, 0, 'minecraft:stone')
+  out.set(0, 0, 0, 'minecraft:redstone_wire[east=none,north=side,power=0,south=side,west=none]')
+  const explicit = out.scene('转角', '结构')
+  async function render(scene: Scene, turn: number) {
+    const view = { ...defaults, turn, width: 128, height: 128, x: -0.5, y: -0.5, z: -0.5, unit: 24 }
+    const frame = new Frame(view, false, 1)
+    const tiles = new Map<string, Tile>()
+    for (const ref of scene.chunks)
+      tiles.set(`${ref.x},${ref.z}`, new Tile(ref, await scene.load(ref), Infinity))
+    for (const tile of tiles.values()) frame.draw(tile, tiles)
+    return frame.pixels
+  }
+  for (let turn = 0; turn < 4; turn++) {
+    const pixels = await render(legacy, turn)
+    expect(pixels.some((pixel) => (pixel & 255) > 2 * ((pixel >> 8) & 255))).toBe(true)
+    expect(pixels).toEqual(await render(explicit, turn))
+  }
+})
+
+it.each(['repeater', 'comparator'])('远景的 %s 保留底座，不产生红点', (name) => {
+  const tile = new Tile({ x: 0, z: 0 }, [{ y: 0, palette: [`minecraft:${name}[powered=true]`] }], 0)
+  const tiles = new Map([['0,0', tile]])
+  for (const unit of [5, 24]) {
+    const frame = new Frame({ ...defaults, x: 7, y: 0, z: 7, width: 96, height: 96, unit }, false, 2)
+    frame.draw(tile, tiles)
+    expect(frame.pixels.some(Boolean)).toBe(true)
+    expect(frame.pixels.some((p) => (p & 255) > 2 * ((p >> 8) & 255))).toBe(unit === 24)
   }
 })
 

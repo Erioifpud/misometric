@@ -108,6 +108,10 @@ export class Frame {
     for (let z = -1; z <= 1; z++)
       for (let x = -1; x <= 1; x++) neighbors.push(tiles.get(`${tx + x},${tz + z}`))
     const near = (x: number, z: number) => neighbors[4 + (x >> 4) + 3 * (z >> 4)]
+    const at = (x: number, y: number, z: number) => {
+      const layer = near(x, z)?.layers.get(Math.floor(y / 16))
+      return layer?.palette[layer.indices?.[(x & 15) + (z & 15) * 16 + (y & 15) * 256] ?? 0]
+    }
     const elevation = (x: number, z: number) => near(x, z)?.heights[(x & 15) + (z & 15) * 16] ?? -Infinity
     for (let i = 0; i < 256; i++) {
       if (tile.heights[i] < tile.low) continue
@@ -170,8 +174,10 @@ export class Frame {
             : y === highest
               ? light
               : noise * (1 - v.shade * Math.min(0.27, (highest - y) * 0.04))
-          if (block.boxes && (!this.coarse || u >= 3)) {
-            for (const box of block.boxes) this.box(px, cy, depth, box, block, level)
+          if (block.boxes) {
+            const boxes =
+              v.unit < 8 && block.distant ? block.distant : block.connect?.(at, x, y, z) ?? block.boxes
+            for (const box of boxes) this.box(px, cy, depth, box, block, level)
           } else this.box(px, cy, depth, full, block, level)
         }
       }

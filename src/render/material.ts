@@ -1,3 +1,6 @@
+import { circuit, facing, torch } from './models'
+import { connections, type Connect } from './connections'
+
 // Albedo, not a baked face colour. Shadows and edge treatments are applied in screen space.
 const colors: Record<string, number> = {
   grass_block: 0x95bf58,
@@ -63,7 +66,6 @@ const colors: Record<string, number> = {
   nether_portal: 0x973add,
   soul_sand: 0x735244,
   magma_block: 0xc04e25,
-  redstone_wire: 0xce2937,
   emerald_block: 0x36d180,
   diamond_block: 0x71e4e0,
   gold_block: 0xffcd40,
@@ -113,9 +115,13 @@ const family: [RegExp, number][] = [
 ]
 export type Box = [number, number, number, number, number, number, number?] // local min, max, optional colour
 export interface Material {
+  name: string
   color: number
   side: number
   boxes?: Box[]
+  distant?: Box[]
+  connect?: Connect
+  ports: number
   glow: boolean
 }
 const cache = new Map<string, Material>()
@@ -128,10 +134,12 @@ export function material(state: string): Material | undefined {
     /^(light_blue|light_gray|[a-z]+)_(?:concrete|glazed|stained|terracotta|wool|carpet|bed|candle|banner|shulker)/.exec(
       name,
     )
-  const color =
+  let color =
     colors[name] ?? (dye && dyes[dye[1]]) ?? family.find(([rule]) => rule.test(name))?.[1] ?? 0xafa3a1
-  const side = /^(grass_block|dirt_path|podzol)$/.test(name) ? colors.dirt : color
   let boxes: Box[] | undefined
+  let distant: Box[] | undefined
+  let connect: Connect | undefined
+  let ports = 0
   if (name.endsWith('_slab') && !state.includes('type=double')) {
     const b = state.includes('type=top') ? 0.5 : 0
     boxes = [[0, b, 0, 1, b + 0.5, 1]]
@@ -150,42 +158,20 @@ export function material(state: string): Material | undefined {
     const base: Box = [0, b, 0, 1, b + 0.5, 1]
     boxes = b ? [step, base] : [base, step]
   } else if (name === 'repeater' || name === 'comparator') {
-    const powered = state.includes('powered=true') ? 0xff4834 : 0x981e23
-    const alongX = /facing=(east|west)/.test(state)
-    boxes = [[0, 0, 0, 1, 0.125, 1, 0xded9cd]]
-    for (const t of [0.22, 0.78]) {
-      const x = alongX ? t : 0.5,
-        z = alongX ? 0.5 : t
-      boxes.push([x - 0.105, 0.125, z - 0.105, x + 0.105, 0.44, z + 0.105, powered])
-    }
-  } else if (name === 'redstone_wire') {
-    const dust = state.includes('power=0') ? 0x8b3431 : 0xf33425
-    boxes = [[0.32, 0, 0.32, 0.68, 0.052, 0.68, dust]]
-    if (!state.includes('west=none') || !state.includes('east=none'))
-      boxes.push([
-        state.includes('west=none') ? 0.4 : 0,
-        0,
-        0.39,
-        state.includes('east=none') ? 0.6 : 1,
-        0.05,
-        0.61,
-        dust,
-      ])
-    if (!state.includes('north=none') || !state.includes('south=none'))
-      boxes.push([
-        0.39,
-        0,
-        state.includes('north=none') ? 0.4 : 0,
-        0.61,
-        0.05,
-        state.includes('south=none') ? 0.6 : 1,
-        dust,
-      ])
+    const direction = facing(state)
+    ports = direction[0] ? 3 : 12
+    ;({ boxes, distant } = circuit(state, name === 'comparator', direction))
+  } else if (name === 'redstone_wire' || name.endsWith('_fence')) {
+    const wire = name === 'redstone_wire'
+    if (wire) color = state.includes('power=0') ? 0x8b3431 : 0xe44030
+    ;({ boxes, connect } = connections(state, wire))
   } else if (/carpet|^snow$|lily_pad|wire|rail|pressure_plate/.test(name)) {
     boxes = [[0, 0, 0, 1, Number(state.match(/layers=(\d)/)?.[1] ?? 1) / 8, 1]]
-  } else if (/^lantern$|torch|end_rod|candle/.test(name)) {
+  } else if (name.endsWith('torch')) {
+    boxes = torch(state, name)
+  } else if (/^lantern$|end_rod|candle/.test(name)) {
     boxes = [[0.27, 0, 0.27, 0.73, 0.72, 0.73]]
-  } else if (/_fence$|_wall$|glass_pane|iron_bars/.test(name)) {
+  } else if (/_wall$|glass_pane|iron_bars/.test(name)) {
     boxes = [[0.32, 0, 0.32, 0.68, 1, 0.68]]
     for (const v of [0.25, 0.71]) {
       if (!state.includes('west=false') || !state.includes('east=false'))
@@ -213,11 +199,19 @@ export function material(state: string): Material | undefined {
       [0.24, 0.52, 0.24, 0.76, 0.96, 0.76],
     ]
   }
+  if (
+    /^(?:redstone_(?:wire|(?:wall_)?torch|block)|lever|tripwire_hook|daylight_detector|target)$/.test(name) ||
+    /_button$|pressure_plate$/.test(name)
+  ) ports = 15
   const block = {
+    name,
     color,
-    side,
+    side: /^(grass_block|dirt_path|podzol)$/.test(name) ? colors.dirt : color,
     boxes,
-    glow: /lantern|glowstone|lava|torch|light$/.test(name),
+    distant,
+    connect,
+    ports,
+    glow: /lantern|glowstone|lava|torch|light$/.test(name) && !state.includes('lit=false'),
   }
   cache.set(state, block)
   return block

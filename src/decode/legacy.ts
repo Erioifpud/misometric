@@ -5,6 +5,16 @@ for (const [key, raw] of Object.entries(legacy.blocks)) {
   const [id, meta] = key.split(':').map(Number)
   const code = (id << 4) | meta
   const start = raw.indexOf('[')
+  // Numeric saves store power but not connections. The table's none/false
+  // defaults are not explicit block states; leave these for the neighbours.
+  if (id === 55) {
+    states[code] = `minecraft:redstone_wire[power=${meta}]`
+    continue
+  }
+  if (raw.includes('_fence[')) {
+    states[code] = raw.slice(0, start)
+    continue
+  }
   const state =
     start < 0
       ? raw
@@ -22,5 +32,7 @@ export function legacyState(id: number, meta: number): string {
   if (!Number.isInteger(id) || id < 0 || id > 4095 || !Number.isInteger(meta) || meta < 0 || meta > 15) {
     throw new RangeError(`旧版方块编号或附加值越界：${id}:${meta}`)
   }
+  // WorldEdit can leave stale metadata in cells cleared to air.
+  if (id === 0) return 'minecraft:air'
   return states[(id << 4) | meta] ?? `legacy:block_${id}[meta=${meta}]`
 }
